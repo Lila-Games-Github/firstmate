@@ -7,7 +7,7 @@
 // uncertain dispatches, and the two-failed-round stop; routine work is silent.
 // arm installs and hash-registers a private watcher check in FM_HOME/state.
 // SQLite reservations are committed before dispatch; a lost response never
-// retries the same head automatically. Requires Node.js 22.5 and gh-axi.
+// retries the same head automatically. Requires Node.js 22.5 and gh.
 
 import { execFile, spawnSync } from "node:child_process";
 import { promisify } from "node:util";
@@ -32,17 +32,12 @@ function assert(condition, message) { if (!condition) fail(message); }
 function validSha(value) { return /^[0-9a-f]{40}$/.test(value ?? ""); }
 function validPrUrl(number, url) { return Number.isSafeInteger(number) && number > 0 && url === `${PR_URL}${number}`; }
 
-// gh-axi formats a scalar jq result as api_response.body. Base64 keeps its
-// ToON presentation from changing the JSON boundary or truncating evidence.
-function apiBody(output) {
-  const match = /^  body: ([A-Za-z0-9+/=]+)$/m.exec(output);
-  assert(match && /\n  truncated: false(?:\n|$)/.test(output), "gh-axi API result was missing or truncated");
-  return JSON.parse(Buffer.from(match[1], "base64").toString("utf8"));
-}
-
 async function api(endpoint, query) {
-  const { stdout } = await exec("gh-axi", ["api", `repos/${REPO}/${endpoint}`, "--jq", `${query}|@base64`], { timeout: 8000, maxBuffer: 2_000_000 });
-  return apiBody(stdout);
+  const { stdout } = await exec("gh", ["api", `repos/${REPO}/${endpoint}`, "--jq", query], { timeout: 8000, maxBuffer: 16_000_000 });
+  assert(stdout.trim(), "GitHub API result was missing or empty");
+  const result = JSON.parse(stdout);
+  assert(result !== null, "GitHub API result was missing or empty");
+  return result;
 }
 
 function workspaces() {
