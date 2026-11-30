@@ -13,16 +13,18 @@ git -C "$T/worktree" init -q
 git -C "$T/worktree" -c user.name=Test -c user.email=test@example.com commit -q --allow-empty -m first
 FM_CI_HEAD=$(git -C "$T/worktree" rev-parse HEAD)
 export FM_CI_HEAD
-cat > "$T/bin/gh-axi" <<'SH'
+cat > "$T/bin/gh" <<'SH'
 #!/usr/bin/env node
 const fs=require('fs');
+if(process.env.FM_CI_BAD_OUTPUT==='empty')process.exit(0);
+if(process.env.FM_CI_BAD_OUTPUT==='truncated'){process.stdout.write('{"pulls":');process.exit(0)}
 const fixture=JSON.parse(fs.readFileSync(process.env.FM_CI_FIXTURE));
 const endpoint=process.argv[3].replace(/^repos\/Lila-Games-Github\/frogpile\//,'');
 const value=fixture[endpoint];
 if(value===undefined){process.stderr.write('missing fixture '+endpoint+'\n');process.exit(1)}
-process.stdout.write('api_response:\n  body: '+Buffer.from(JSON.stringify(value)).toString('base64')+'\n  truncated: false\n');
+process.stdout.write(JSON.stringify(value)+'\n');
 SH
-chmod +x "$T/bin/gh-axi"
+chmod +x "$T/bin/gh"
 export PATH="$T/bin:$PATH"
 cat > "$T/lanes.mjs" <<'JS'
 import fs from 'node:fs';
@@ -52,10 +54,17 @@ const x={
  'pulls/41':{number,mergeable:kind!=='conflict',mergeable_state:kind==='conflict'?'dirty':'clean',draft:false,base:'development',head},
  [`commits/${head}/status`]:{state:'success',statuses:[]},
 };
+if(kind==='large'){
+ for(let n=100;n<198;n++)x['pulls?state=open&per_page=100'].push({number:n,url:`https://github.com/Lila-Games-Github/frogpile/pull/${n}`,title:`ET-${n}: ${'large response '.repeat(6)}`,branch:`fix/${n}`,head,base:'development'});
+}
 let checks=[];
 if(kind==='stale') checks=[{name:'quick checks',conclusion:null,status:'queued',started_at:'2020-01-01T00:00:00Z',details_url:null}];
 else if(kind!=='ready') checks=[{name:kind==='infra'?'quick checks':'docs and description',conclusion:'failure',status:'completed',details_url:'https://github.com/Lila-Games-Github/frogpile/actions/runs/1/job/2'}];
 x[`commits/${head}/check-runs?per_page=100`]={total_count:checks.length||1,checks:checks.length?checks:[{name:'docs and description',conclusion:'success',status:'completed',details_url:null}]};
+if(kind==='large'){
+ for(let n=1;n<100;n++)x[`commits/${head}/check-runs?per_page=100`].checks.push({name:`checks ${n}`,conclusion:'success',status:'completed',details_url:null});
+ x[`commits/${head}/check-runs?per_page=100`].total_count=100;
+}
 if(checks.length && kind!=='stale')x['actions/jobs/2']={name:checks[0].name,conclusion:'failure',status:'completed',steps:[{name:kind==='infra'?'Upload artifact':'Validate docs and description',conclusion:'failure'}]};
 fs.writeFileSync(process.env.FM_CI_FIXTURE,JSON.stringify(x));
 JS
@@ -113,15 +122,17 @@ poll
 grep -q 'ready-to-merge' "$T/out" || fail 'green head did not wake ready'
 pass 'green current head wakes ready-to-merge'
 
-# A malformed GitHub response must fail closed, rather than yield an empty poll.
-cat > "$T/bin/gh-axi" <<'SH'
-#!/usr/bin/env bash
-printf 'api_response:\n  body: e30=\n  truncated: true\n'
-SH
-chmod +x "$T/bin/gh-axi"
-if poll; then fail 'truncated GitHub fixture was accepted'; fi
-grep -q 'missing or truncated' "$T/report" || fail 'bad fixture refusal not explained'
-pass 'known-bad truncated source fixture is rejected'
+fixture large
+[ "$(node -e 'const f=require(process.argv[1]);process.stdout.write(String(JSON.stringify(f["pulls?state=open&per_page=100"]).length>4000 && JSON.stringify(f[Object.keys(f).find(k=>k.includes("check-runs"))]).length>4000))' "$FM_CI_FIXTURE")" = true ] || fail 'large fixture did not exceed gh-axi truncation threshold'
+poll
+grep -q '"openPullRequests":99' "$T/report" || fail 'large pull response did not parse'
+grep -q '"checkRuns":100' "$T/report" || fail 'large check-run response did not parse'
+pass 'large pull and check-run pages parse in full'
+if FM_CI_BAD_OUTPUT=truncated poll; then fail 'truncated GitHub fixture was accepted'; fi
+grep -q 'Unexpected end of JSON input' "$T/report" || fail 'truncated fixture refusal not explained'
+if FM_CI_BAD_OUTPUT=empty poll; then fail 'empty GitHub fixture was accepted'; fi
+grep -q 'missing or empty' "$T/report" || fail 'empty fixture refusal not explained'
+pass 'known-bad truncated and empty source fixtures are rejected'
 node --no-warnings "$ROOT/bin/fm-playbot-ci-autofix.mjs" arm > "$T/arm.out" || fail 'watcher arm failed'
 [ -x "$FM_HOME/state/playbot-ci-autofix.check.sh" ] || fail 'watcher check was not installed'
 [ -f "$FM_HOME/state/playbot-ci-autofix.check-trust" ] || fail 'watcher check was not hash-registered'
