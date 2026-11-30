@@ -4707,6 +4707,12 @@ fi
 assert_grep 'actively working' "$FIXTURE_ROOT/lane-discard-busy.out" "busy refusal was unclear"
 [ -d "$discard_tree" ] || fail "busy refusal deleted the workspace"
 set_thread_turn "$discard_thread" error 2099-08-25T12:09:00.000Z
+discard_workspace=$(sed -n 's/^playbot_workspace=//p' "$FM_HOME_FIXTURE/state/fm-lane-discard.meta")
+FM_HOME="$FM_HOME_FIXTURE" "$ROOT/bin/fm-one-way-gate.py" record --kind deletion \
+  --values "$(jq -cn --arg target "$discard_workspace" '{system:"playbot-workspace",target:$target}')" \
+  --words 'Fixture owner approves this exact workspace retirement' \
+  --source 'captain-message:lane-discard-fixture' \
+  --permanent 'The Playbot workspace and its worktrees may be removed permanently.' >/dev/null
 FM_HOME="$FM_HOME_FIXTURE" "$ROOT/bin/fm-teardown.sh" fm-lane-discard --force --discard-authorization 'Yes discard the old port workers' > "$FIXTURE_ROOT/lane-discard-success.out" 2>&1 \
   || fail "authorized lane discard failed: $(cat "$FIXTURE_ROOT/lane-discard-success.out")"
 assert_absent "$FM_HOME_FIXTURE/state/fm-lane-discard.meta" "authorized discard retained supervision"
@@ -6819,6 +6825,11 @@ retirement_list() {
 }
 
 retirement_call() {
+  FM_HOME="$PLAYBOT_LANES_CONTROLLER_ROOT" "$ROOT/bin/fm-one-way-gate.py" record --kind deletion \
+    --values "$(jq -cn --arg target "$1" '{system:"playbot-workspace",target:$target}')" \
+    --words 'Fixture owner approves this exact workspace retirement' \
+    --source "captain-message:retirement-fixture-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')" \
+    --permanent 'The Playbot workspace and its worktrees may be removed permanently.' >/dev/null
   rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"retire_workspace\",\"arguments\":{\"project\":$worker_json,\"workspace\":\"$1\",\"landingBranch\":\"main\"$2}}}"
 }
 
@@ -8471,6 +8482,11 @@ cleanup_list() {
 }
 
 cleanup_retire() {
+  FM_HOME="$retire_home" "$ROOT/bin/fm-one-way-gate.py" record --kind deletion \
+    --values "$(jq -cn --arg target "$1" '{system:"playbot-workspace",target:$target}')" \
+    --words 'Fixture owner approves this exact workspace retirement' \
+    --source "captain-message:retirement-fixture-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')" \
+    --permanent 'The Playbot workspace and its worktrees may be removed permanently.' >/dev/null
   PLAYBOT_LANES_CONTROLLER_ROOT="$retire_home" \
     rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"retire_workspace\",\"arguments\":{\"project\":$worker_json,\"workspace\":\"$1\",\"landingBranch\":\"$2\",\"confirm\":true${3:-}}}}"
 }

@@ -3598,6 +3598,18 @@ function verifiedLandingRecord(root) {
   };
 }
 
+function isFrogPileProject(project) {
+  if (!project.roots.length) return false;
+  return project.roots.every((root) => {
+    try {
+      const origin = String(git(root.path, ["remote", "get-url", "origin"])).trim();
+      return /^(?:https:\/\/github\.com\/|git@github\.com:)Lila-Games-Github\/frogpile(?:\.git)?\/?$/i.test(origin);
+    } catch {
+      return false;
+    }
+  });
+}
+
 async function retireWorkspace(project, workspace, landingBranch, landingOptions = {}, authorization = null, discardTaskId = null) {
   const inspection = workspaceRetirementEvidence(project, workspace, landingBranch, landingOptions, discardTaskId);
   const plan = authorization ? discardPlan(inspection, authorization) : null;
@@ -3620,6 +3632,18 @@ async function retireWorkspace(project, workspace, landingBranch, landingOptions
   }
   const routeBaseline = baseline.routes;
   const ipcPayload = { workspaceId: workspace.id, preserveWorktrees: false };
+  const gateValues = JSON.stringify({ system: "playbot-workspace", target: workspace.id });
+  const standingLandedFrogPile = !authorization && isFrogPileProject(project)
+    && inspection.landingBranch === "development" && inspection.retirable
+    && inspection.roots.length > 0
+    && inspection.roots.every((root) => root.landing?.remoteRef === "refs/heads/development");
+  const gate = spawnSync("python3", [path.join(path.dirname(supervisionSelfScript()), "fm-one-way-gate.py"),
+    "consume", "--kind", "deletion", "--values", gateValues,
+    ...(standingLandedFrogPile ? ["--scope", "frogpile-landed-workspace"] : [])],
+  { env: { ...process.env, FM_HOME: controllerRoot() }, encoding: "utf8", timeout: 10_000 });
+  if (gate.status !== 0) {
+    throw new Error(gate.stderr?.trim() || `Workspace ${workspace.id} retirement requires a recorded go`);
+  }
   let ipcError = null;
   try {
     await playbotInvoke("workspace:delete", ipcPayload);

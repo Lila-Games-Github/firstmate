@@ -241,6 +241,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/one-way-gate/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/process-event-sources/SKILL.md",
       "audience": "agent-runtime"
     },

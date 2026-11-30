@@ -504,6 +504,10 @@ function runPretoolCheck(command: string): Promise<{ code: number; stderr: strin
   return runChecker("fm-arm-pretool-check.sh", command);
 }
 
+function runOneWayCheck(command: string): Promise<{ code: number; stderr: string }> {
+  return runChecker("fm-one-way-pretool-check.sh", command);
+}
+
 function runCdCheck(command: string): Promise<{ code: number; stderr: string }> {
   return runChecker("fm-cd-pretool-check.sh", command);
 }
@@ -596,8 +600,10 @@ export default function (pi: ExtensionAPI) {
       return { block: true, reason: cdResult.stderr.trim() || "denied by the cd-guard PreToolUse seatbelt" };
     }
     const result = await runPretoolCheck(command);
-    if (result.code !== 2) return {};
-    return { block: true, reason: result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt" };
+    if (result.code === 2) return { block: true, reason: result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt" };
+    const oneWay = await runOneWayCheck(command);
+    if (oneWay.code === 2) return { block: true, reason: oneWay.stderr.trim() || "denied by the one-way gate" };
+    return {};
   });
 
   pi.on("agent_settled", async () => {

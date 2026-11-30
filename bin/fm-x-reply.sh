@@ -346,6 +346,22 @@ if [ -z "$FMX_TOKEN" ]; then
   echo "fm-x-reply: X mode not configured (no FMX_PAIRING_TOKEN)" >&2
   exit 1
 fi
+# The relay post is a one-way public action. Bind the grant to the exact text
+# before the request leaves this process; a failed relay call does not reuse it.
+POST_ATTACHMENT_SHA256=none
+if [ -n "$IMAGE_PATH" ]; then
+  POST_ATTACHMENT_SHA256=$(python3 -c '
+import base64, hashlib, json, sys
+with open(sys.argv[1], encoding="utf-8") as source:
+    image = json.load(source)
+print(hashlib.sha256(base64.b64decode(image["data_base64"], validate=True)).hexdigest())
+' "$IMAGE_PAYLOAD_FILE") || exit 1
+fi
+POST_VALUES=$(jq -cn --arg platform "${REQ_PLATFORM:-relay}" --arg destination "$REQ" --arg text "$TEXT" \
+  --arg attachment_sha256 "$POST_ATTACHMENT_SHA256" \
+  '{platform:$platform,destination:$destination,text:$text,attachment_sha256:$attachment_sha256}') || exit 1
+FM_HOME="$FM_HOME" python3 "$SCRIPT_DIR/fm-one-way-gate.py" consume \
+  --kind public-post --values "$POST_VALUES" >/dev/null || exit 2
 reply_make_tmp_file RESPONSE_BODY_FILE || {
   echo "fm-x-reply: cannot create relay response temp file" >&2; exit 1; }
 code=$(fmx_post_json "$ENDPOINT" "$PAYLOAD_FILE" "$RESPONSE_BODY_FILE")

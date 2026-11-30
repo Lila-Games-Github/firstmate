@@ -55,10 +55,12 @@ export const FmPrimaryPretoolCheck = async ({ directory, worktree }) => {
       if (!command || typeof command !== "string") return;
 
       const result = await runProcess(`${root}/bin/fm-arm-pretool-check.sh`, ["--command", command]);
-      if (result.code !== 2) return;
-
-      const reason = result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt";
-      throw new Error(reason);
+      if (result.code === 2) {
+        const reason = result.stderr.trim() || "denied by the watcher-arm PreToolUse seatbelt";
+        throw new Error(reason);
+      }
+      const oneWay = await runProcess(`${root}/bin/fm-one-way-pretool-check.sh`, ["--command", command]);
+      if (oneWay.code === 2) throw new Error(oneWay.stderr.trim() || "denied by the one-way gate");
     },
   };
 };

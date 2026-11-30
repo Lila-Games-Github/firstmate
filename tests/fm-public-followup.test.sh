@@ -140,10 +140,32 @@ EOF
 run_pf() {  # <home> <args...>
   local home=$1
   shift
+  if [ "${1:-}" = deliver ]; then grant_fixture_post "$home" "$@"; fi
   PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FAKE_CURL_LOG="${FAKE_CURL_LOG:-}" \
     FAKE_FOLLOWUP_CODE="${FAKE_FOLLOWUP_CODE:-200}" \
     FMX_NOW_OVERRIDE="${FMX_NOW_OVERRIDE:-$PF_TEST_NOW}" "$PF" "$@"
+}
+
+# This suite tests durable follow-up delivery, so give its fake relay the exact
+# post grant that the separate one-way-gate suite tests as a refusal boundary.
+grant_fixture_post() {  # <home> deliver <obligation> [--text-file <path>]
+  local home=$1 id=$3 payload request platform text values text_file=
+  payload=$(tasks_in "$home" public-followup list --json 2>/dev/null) || return 0
+  request=$(printf '%s' "$payload" | jq -r --arg id "$id" \
+    '(.public_followups // []) | map(select(.id == $id)) | .[0].public_followup.request.request_id // empty')
+  platform=$(printf '%s' "$payload" | jq -r --arg id "$id" \
+    '(.public_followups // []) | map(select(.id == $id)) | .[0].public_followup.request.platform // empty')
+  text=$(printf '%s' "$payload" | jq -r --arg id "$id" \
+    '(.public_followups // []) | map(select(.id == $id)) | .[0].public_followup.work_relations // [] | [.[].accepted_events[]?.public_safe_outcome // empty] | last // empty')
+  if [ "${4:-}" = --text-file ]; then text_file=${5:-}; fi
+  if [ -n "$text_file" ] && [ -f "$text_file" ]; then text=$(cat "$text_file"); fi
+  [ -n "$request" ] && [ -n "$platform" ] && [ -n "$text" ] || return 0
+  values=$(jq -cn --arg platform "$platform" --arg destination "$request" --arg text "$text" \
+    '{platform:$platform,destination:$destination,text:$text,attachment_sha256:"none"}') || return 1
+  FM_HOME="$home" python3 "$ROOT/bin/fm-one-way-gate.py" record --kind public-post \
+    --values "$values" --words "Fixture go for this exact fake relay post" \
+    --source "fixture:$home:$id:$RANDOM:$RANDOM" --permanent "Fake relay records this post." >/dev/null
 }
 
 # Drive the real script through macOS system bash (3.2.x). /usr/bin/env bash
@@ -2454,6 +2476,7 @@ EOF
 run_pf_remote() {  # <home> <args...>
   local home=$1
   shift
+  if [ "${1:-}" = deliver ]; then grant_fixture_post "$home" "$@"; fi
   PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FAKE_CURL_LOG="${FAKE_CURL_LOG:-}" \
     FAKE_FOLLOWUP_CODE="${FAKE_FOLLOWUP_CODE:-200}" \
@@ -2469,6 +2492,7 @@ run_pf_remote() {  # <home> <args...>
 run_pf_remote_timed() {  # <seconds> <home> <args...>
   local seconds=$1 home=$2
   shift 2
+  if [ "${1:-}" = deliver ]; then grant_fixture_post "$home" "$@"; fi
   fm_run_timed "$seconds" env \
     PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FAKE_CURL_LOG="${FAKE_CURL_LOG:-}" \
