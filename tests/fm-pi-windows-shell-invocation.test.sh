@@ -30,6 +30,10 @@ cat >"$project/bin/fm-arm-pretool-check.sh" <<'SH'
 #!/usr/bin/env bash
 printf 'arm:%s\n' "$*" >> "$FM_WINDOWS_SHELL_LOG"
 SH
+cat >"$project/bin/fm-one-way-pretool-check.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'one-way:%s\n' "$*" >> "$FM_WINDOWS_SHELL_LOG"
+SH
 cat >"$project/bin/fm-turnend-guard.sh" <<'SH'
 #!/usr/bin/env bash
 cat >/dev/null
@@ -105,6 +109,7 @@ for (const expected of [
   "sessionstart:--source startup --pi-prerequisite",
   "cd:--command printf test",
   "arm:--command printf test",
+  "one-way:--command printf test",
   "turnend:",
   "operational:classify",
   "operational:encode branch-outcome",

@@ -134,6 +134,7 @@ state/               runtime records and signals; gitignored
   .mail-seen .mail-woken .mail-retry .mail-retry-pos .mail-turn .mail-seen.lock  mail-plane poll cursor, emission journal, transient-fetch retry set, retry-scan position, contended-slot turn flag, and overlapping-poll lock; written only by bin/fm-mail.sh (mail schema: docs/configuration.md "Mail plane")
   pending-replies/   parent-owned secondmate pending-reply records (correlation id, delivery vs reply, recovery, escalation); fm-pending-reply-lib.sh
   procevent/         registered process-to-event sources, one private record per canonical source id; written only by bin/fm-procevent.sh, and their presence alone keeps supervision required (section 13)
+  one-way-gate/      private single-use grants for store upload, release promotion, public post, and deletion; bin/fm-one-way-gate.py owns the format and matching
   procevent-inbox/   private captured results and their durable handled-acknowledgement markers; source output lives here and never in an event line
   decision-bindings/ private records marking a captured-answer source as feeding the keyed-answer intake, with a legacy origin on pre-collapse records; written only by bin/fm-captain-hold.sh bind, dropped by unbind and by source retirement (section 13; docs/captain-hold-lifecycle.md)
   reconcile-requests/ private open obligations to re-check a captain call whose board selection was `reconcile`; written only by bin/fm-captain-hold.sh, retired by its verify-then-decide outcomes or a normal answer that settles the call (section 13; docs/captain-hold-lifecycle.md)
@@ -627,6 +628,7 @@ These skills are not captain-invocable; load them only at their precise triggers
 - `learning-candidate-lifecycle` - load after a captain correction of supposedly finished work, a review rejection, a defect that escaped passing tests, a blocker exposing a reusable workflow gap, or a substantive no-mistakes correction, and before asynchronously curating unresolved candidates; routine success requires no audit.
 - `review-lessons` - load during every `lessons-daily` check to recurate recurring review waste and escaped-defect prevention on the cheap routine-check lane.
 - `playbot-workspace-retirement` - load before inspecting whether a Playbot workspace can be retired or deleting one.
+- `one-way-gate` - load before requesting or recording a go for a store upload, release promotion, public post, or deletion.
 
 ## 14. Relay
 

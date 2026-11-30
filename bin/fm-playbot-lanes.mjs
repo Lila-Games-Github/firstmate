@@ -3620,6 +3620,13 @@ async function retireWorkspace(project, workspace, landingBranch, landingOptions
   }
   const routeBaseline = baseline.routes;
   const ipcPayload = { workspaceId: workspace.id, preserveWorktrees: false };
+  const gateValues = JSON.stringify({ system: "playbot-workspace", target: workspace.id });
+  const gate = spawnSync("python3", [path.join(path.dirname(supervisionSelfScript()), "fm-one-way-gate.py"),
+    "consume", "--kind", "deletion", "--values", gateValues],
+  { env: { ...process.env, FM_HOME: controllerRoot() }, encoding: "utf8", timeout: 10_000 });
+  if (gate.status !== 0) {
+    throw new Error(gate.stderr?.trim() || `Workspace ${workspace.id} retirement requires a recorded go`);
+  }
   let ipcError = null;
   try {
     await playbotInvoke("workspace:delete", ipcPayload);

@@ -21,6 +21,22 @@ JQ_DIR=$(command -v jq 2>/dev/null) && JQ_DIR=$(dirname "$JQ_DIR") || JQ_DIR=
 [ -n "$JQ_DIR" ] && BASE_PATH="$JQ_DIR:$BASE_PATH"
 TMP_ROOT=$(fm_test_tmproot fm-x-mode-tests)
 
+grant_reply() {
+  local home=$1 request=$2 body=$3 attachment=${4:-} platform digest=none
+  if [ -n "$attachment" ]; then
+    digest=$(python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest())' "$attachment")
+  fi
+  for platform in relay x discord; do
+    FM_HOME="$home" "$ROOT/bin/fm-one-way-gate.py" record --kind public-post \
+      --values "$(jq -cn --arg platform "$platform" --arg destination "$request" --arg text "$body" \
+        --arg attachment_sha256 "$digest" \
+        '{platform:$platform,destination:$destination,text:$text,attachment_sha256:$attachment_sha256}')" \
+      --words 'Fixture owner approves this exact public reply' \
+      --source "captain-message:reply-fixture-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')" \
+      --permanent 'The reply may be publicly copied and archived.' >/dev/null
+  done
+}
+
 # A fakebin `curl` that mimics the relay: it reads its behavior from env
 # (FAKE_POLL_CODE/FAKE_POLL_BODY/FAKE_ANSWER_CODE, and
 # FAKE_REQCTX_CODE/FAKE_REQCTX_BODY for the request-context lookup), records each
@@ -630,6 +646,7 @@ test_reply_success_posts_request_bound_only() {
   fakebin=$(make_fake_curl "$home")
   log="$home/curl.log"
   printf 'FMX_PAIRING_TOKEN=tok-r\n' > "$home/.env"
+  grant_reply "$home" req-7 'Aye, charting a couple of fixes.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FAKE_CURL_LOG="$log" FAKE_ANSWER_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" "req-7" "Aye, charting a couple of fixes."); rc=$?
@@ -656,6 +673,7 @@ test_reply_non_2xx_fails() {
   fakebin=$(make_fake_curl "$home")
   err="$home/err.txt"
   printf 'FMX_PAIRING_TOKEN=tok-r\n' > "$home/.env"
+  grant_reply "$home" req-7 hi
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FAKE_ANSWER_CODE=500 \
     "$ROOT/bin/fm-x-reply.sh" "req-7" "hi" 2>"$err"); rc=$?
@@ -689,6 +707,7 @@ exit 143
 SH
   chmod +x "$fakebin/curl"
   printf 'FMX_PAIRING_TOKEN=tok-clean\n' > "$home/.env"
+  grant_reply "$home" req-clean 'Hello.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FAKE_AUTH_FILE_LOG="$log" \
     "$ROOT/bin/fm-x-reply.sh" "req-clean" "Hello." 2>"$home/err"); rc=$?
@@ -926,6 +945,7 @@ test_reply_text_file_and_stdin() {
   log="$home/file.log"
   # shellcheck disable=SC2016  # single quotes are deliberate: the metacharacters must stay literal
   printf '%s' 'Aye $(whoami) & "fixes" `now`' > "$home/reply.txt"
+  grant_reply "$home" req-1 "$(cat "$home/reply.txt")"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FAKE_CURL_LOG="$log" FAKE_ANSWER_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" "req-1" --text-file "$home/reply.txt"); rc=$?
@@ -937,6 +957,7 @@ test_reply_text_file_and_stdin() {
     || fail "reply --text-file must send the text verbatim, unexpanded"
   # stdin form.
   log="$home/stdin.log"
+  grant_reply "$home" req-2 'reply via stdin'
   out=$(printf '%s' 'reply via stdin' | PATH="$fakebin:$BASE_PATH" FM_HOME="$home" \
     FMX_RELAY_URL="https://relay.test" FAKE_CURL_LOG="$log" FAKE_ANSWER_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" "req-2" -); rc=$?
@@ -1054,6 +1075,7 @@ test_reply_empty_env_dry_run_overrides_env_file() {
   fakebin=$(make_fake_curl "$home")
   log="$home/curl.log"
   printf 'FMX_PAIRING_TOKEN=tok-d\nFMX_DRY_RUN=1\n' > "$home/.env"
+  grant_reply "$home" req-5 'empty env disables dry run'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_DRY_RUN='' FAKE_CURL_LOG="$log" FAKE_ANSWER_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" "req-5" "empty env disables dry run" 2>/dev/null); rc=$?
@@ -1336,6 +1358,7 @@ test_reply_thread_live_posts_texts() {
   printf 'FMX_PAIRING_TOKEN=tok-th\n' > "$home/.env"
   # 50 is the configured minimum per-tweet budget; the text is well over it so it
   # must split into a multi-tweet thread.
+  grant_reply "$home" req-l 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_X_REPLY_MAX_CHARS=50 FAKE_CURL_LOG="$log" FAKE_ANSWER_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" req-l "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo")
@@ -1356,6 +1379,7 @@ test_reply_image_live_posts_image_object() {
   make_sample_image "$img"
   expected=$(base64 < "$img" | tr -d '\n\r')
   printf 'FMX_PAIRING_TOKEN=tok-img\n' > "$home/.env"
+  grant_reply "$home" req-img 'Here is the illustration.' "$img"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FAKE_CURL_LOG="$log" FAKE_ANSWER_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" "req-img" --image "$img" "Here is the illustration."); rc=$?
@@ -1384,6 +1408,7 @@ test_reply_image_live_streams_payload_file() {
     i=$((i + 1))
   done
   printf 'FMX_PAIRING_TOKEN=tok-img-stream\n' > "$home/.env"
+  grant_reply "$home" req-img-stream 'Here is the illustration.' "$img"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FAKE_CURL_LOG="$log" FAKE_ANSWER_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" "req-img-stream" --image "$img" "Here is the illustration."); rc=$?
@@ -1474,6 +1499,7 @@ test_reply_followup_live_posts_to_followup_endpoint() {
   fakebin=$(make_fake_curl "$home")
   log="$home/curl.log"
   printf 'FMX_PAIRING_TOKEN=tok-fu\n' > "$home/.env"
+  grant_reply "$home" req-7 'Done, captain - the fix has shipped.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_REPLY_PLATFORM=x FMX_REPLY_MAX_CHARS=280 \
     FAKE_CURL_LOG="$log" FAKE_FOLLOWUP_CODE=200 \
@@ -1497,6 +1523,7 @@ test_reply_followup_409_marker_exits_distinctly() {
   fakebin=$(make_fake_curl "$home")
   err="$home/err.txt"
   printf 'FMX_PAIRING_TOKEN=tok-fu\n' > "$home/.env"
+  grant_reply "$home" req-409-marker 'Late follow-up.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_REPLY_PLATFORM=x FMX_REPLY_MAX_CHARS=280 \
     FAKE_FOLLOWUP_CODE=409 FAKE_FOLLOWUP_BODY='{"error":"followup_unavailable"}' \
@@ -1514,6 +1541,8 @@ test_reply_followup_409_without_marker_still_exits_distinctly() {
   fakebin=$(make_fake_curl "$home")
   err="$home/err.txt"
   printf 'FMX_PAIRING_TOKEN=tok-fu\n' > "$home/.env"
+  grant_reply "$home" req-409-bare 'Late follow-up.'
+  grant_reply "$home" req-409-other 'Late follow-up.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_REPLY_PLATFORM=x FMX_REPLY_MAX_CHARS=280 \
     FAKE_FOLLOWUP_CODE=409 \
@@ -1538,6 +1567,7 @@ test_reply_answer_409_is_generic_failure() {
   fakebin=$(make_fake_curl "$home")
   err="$home/err.txt"
   printf 'FMX_PAIRING_TOKEN=tok-answer\n' > "$home/.env"
+  grant_reply "$home" req-answer-409 'Normal answer.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FAKE_ANSWER_CODE=409 FAKE_ANSWER_BODY='{"error":"followup_unavailable"}' \
     "$ROOT/bin/fm-x-reply.sh" "req-answer-409" "Normal answer." 2>"$err"); rc=$?
@@ -1556,6 +1586,7 @@ test_reply_followup_image_live_posts_image_object() {
   make_sample_image "$img"
   expected=$(base64 < "$img" | tr -d '\n\r')
   printf 'FMX_PAIRING_TOKEN=tok-fu-img\n' > "$home/.env"
+  grant_reply "$home" req-fu-img 'Done - here is the generated image.' "$img"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_REPLY_PLATFORM=x FMX_REPLY_MAX_CHARS=280 \
     FAKE_CURL_LOG="$log" FAKE_FOLLOWUP_CODE=200 \
@@ -1578,6 +1609,7 @@ test_reply_followup_flag_position_is_flexible() {
   fakebin=$(make_fake_curl "$home")
   printf 'FMX_PAIRING_TOKEN=tok-fp\n' > "$home/.env"
   printf '%s' 'done via file' > "$home/reply.txt"
+  grant_reply "$home" req-a 'done via file'
   # --followup AFTER the text source must still select the followup endpoint.
   log="$home/after.log"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
@@ -1928,6 +1960,7 @@ test_context_registry_retention_starts_on_successful_live_answer() {
   expect_code 0 "$rc" "repeated answer-window poll exit"
   [ "$(jq -r .recorded_at "$reg")" = "1700000000" ] \
     || fail "repeated polling must not move the pending context window"
+  grant_reply "$home" req-answer-window 'Working on it.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_NOW_OVERRIDE=1700000200 \
     FMX_RELAY_URL="https://relay.test" FAKE_ANSWER_CODE=500 \
     "$ROOT/bin/fm-x-reply.sh" req-answer-window "Working on it." 2>/dev/null); rc=$?
@@ -1939,12 +1972,14 @@ test_context_registry_retention_starts_on_successful_live_answer() {
   expect_code 0 "$rc" "answer-window dry-run exit"
   [ "$(jq -r .recorded_at "$reg")" = "1700000000" ] \
     || fail "an answer dry-run must not refresh context retention"
+  grant_reply "$home" req-answer-window 'Working on it.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_NOW_OVERRIDE=1700604900 \
     FMX_RELAY_URL="https://relay.test" FAKE_ANSWER_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" req-answer-window "Working on it."); rc=$?
   expect_code 0 "$rc" "successful answer-window answer exit"
   [ "$(jq -r .recorded_at "$reg")" = "1700604900" ] \
     || fail "a late successful live initial answer must recreate and start the retained follow-up window"
+  grant_reply "$home" req-answer-window 'Still working.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_NOW_OVERRIDE=1700605000 \
     FMX_RELAY_URL="https://relay.test" FAKE_FOLLOWUP_CODE=200 \
     "$ROOT/bin/fm-x-reply.sh" req-answer-window --followup "Still working."); rc=$?
@@ -2057,6 +2092,7 @@ test_followup_partial_registry_uses_relay_budget_live() {
 Aye captain, that one is shipped and green. The change is landed, the regression guard is in place, and nothing else was disturbed along the way. This confirmation deliberately runs past a single X tweet so it proves the relay-recovered Discord budget keeps it one message.
 TXT
 )
+  grant_reply "$home" req-relay "$reply"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FAKE_CURL_LOG="$log" FAKE_REQCTX_CODE=200 FAKE_REQCTX_BODY='{"reply_max_chars":1900}' \
     FAKE_FOLLOWUP_CODE=200 \
@@ -2764,6 +2800,7 @@ test_followup_post_increments_counter_keeps_link() {
   mk_linked_task "$home" task-p req-p 1700000000
   meta="$home/state/task-p.meta"
   printf 'Done, captain - build has started.' > "$home/reply.txt"
+  grant_reply "$home" req-p "$(cat "$home/reply.txt")"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_NOW_OVERRIDE=1700003600 FAKE_CURL_LOG="$log" FAKE_FOLLOWUP_CODE=200 \
     "$ROOT/bin/fm-x-followup.sh" task-p --text-file "$home/reply.txt"); rc=$?
@@ -2788,6 +2825,7 @@ test_followup_post_final_clears_link_immediately() {
   printf 'FMX_PAIRING_TOKEN=tok-fu\n' > "$home/.env"
   mk_linked_task "$home" task-final req-final 1700000000
   meta="$home/state/task-final.meta"
+  grant_reply "$home" req-final 'Shipped - all green.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_NOW_OVERRIDE=1700003600 FAKE_FOLLOWUP_CODE=200 \
     "$ROOT/bin/fm-x-followup.sh" task-final --final - <<<"Shipped - all green."); rc=$?
@@ -2806,6 +2844,7 @@ test_followup_post_cap_reached_clears_link() {
   # Two follow-ups already posted; this third one reaches the cap.
   mk_linked_task "$home" task-cap3 req-cap3 1700000000 2
   meta="$home/state/task-cap3.meta"
+  grant_reply "$home" req-cap3 'Third and final update.'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_NOW_OVERRIDE=1700003600 FAKE_FOLLOWUP_CODE=200 \
     "$ROOT/bin/fm-x-followup.sh" task-cap3 - <<<"Third and final update."); rc=$?
@@ -2827,6 +2866,7 @@ test_followup_post_forwards_image_to_reply_client() {
   mk_linked_task "$home" task-img req-img 1700000000
   meta="$home/state/task-img.meta"
   printf 'Done - generated image attached.' > "$home/reply.txt"
+  grant_reply "$home" req-img "$(cat "$home/reply.txt")" "$img"
   # --final keeps this test focused on image forwarding, not counter bookkeeping.
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_NOW_OVERRIDE=1700003600 FAKE_CURL_LOG="$log" FAKE_FOLLOWUP_CODE=200 \
@@ -2849,6 +2889,7 @@ test_followup_post_failure_keeps_link() {
   printf 'FMX_PAIRING_TOKEN=tok-fu\n' > "$home/.env"
   mk_linked_task "$home" task-f req-f 1700000000
   meta="$home/state/task-f.meta"
+  grant_reply "$home" req-f 'retry me'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_NOW_OVERRIDE=1700003600 FAKE_FOLLOWUP_CODE=500 \
     "$ROOT/bin/fm-x-followup.sh" task-f - <<<"retry me" 2>/dev/null); rc=$?
@@ -2881,6 +2922,7 @@ SH
   printf 'FMX_PAIRING_TOKEN=tok-fu\n' > "$home/.env"
   mk_linked_task "$home" task-rf req-rf 1700000000
   meta="$home/state/task-rf.meta"
+  grant_reply "$home" req-rf 'posted but local state write fails'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_NOW_OVERRIDE=1700003600 FAKE_FOLLOWUP_CODE=200 FAKE_CURL_TOUCH_AFTER_POST="$flag" \
     FAKE_MV_FAIL_AFTER_FLAG="$flag" FAKE_MV_FAILED_ONCE="$mvflag" \
@@ -2905,6 +2947,7 @@ test_followup_post_relay_rejection_degrades_gracefully() {
   # a locally-detected expiry - not a transient failure worth retrying - so an
   # old single-follow-up relay or an already-exhausted binding degrades
   # gracefully instead of leaving a link nothing will ever clear.
+  grant_reply "$home" req-409 'rejected by relay'
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FMX_RELAY_URL="https://relay.test" \
     FMX_NOW_OVERRIDE=1700003600 FAKE_FOLLOWUP_CODE=409 \
     "$ROOT/bin/fm-x-followup.sh" task-409 - <<<"rejected by relay" 2>"$err"); rc=$?

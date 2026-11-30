@@ -673,9 +673,10 @@ list_portable_serial() {
 }
 
 # Measured portable-serial script durations in milliseconds, from the CI timing
-# artifacts recorded in docs/fm-test-portable-shards.md. Each value is the
-# slowest successful sample in the referenced complete/partial CI runs, rather
-# than only on the fastest one measured. These are balance hints only: the shard
+# artifacts recorded in docs/fm-test-portable-shards.md, except a new test's
+# provisional local measurement until its first green CI run. Each CI value is
+# the slowest successful sample in the referenced complete/partial CI runs,
+# rather than only on the fastest one measured. These are balance hints only: the shard
 # partition stays complete and disjoint whatever they say, so a stale hint costs
 # balance rather than coverage. That doc owns the refresh procedure.
 portable_serial_weight_hints() {
@@ -766,6 +767,7 @@ tests/fm-no-mistakes-required.test.sh 247
 tests/fm-omp-harness.test.sh 47734
 tests/fm-omp-primary-live-e2e.test.sh 46
 tests/fm-on.test.sh 11001
+tests/fm-one-way-gate.test.sh 1893
 tests/fm-opencode-primary-live-e2e.test.sh 48
 tests/fm-operational-input.test.sh 221
 tests/fm-playbot-ci-autofix.test.sh 2702
