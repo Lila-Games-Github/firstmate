@@ -333,6 +333,7 @@ Treat file or subsystem overlap as a risk signal rather than an automatic reason
 Serialize only for a true semantic dependency, shared mutable external state, incompatible concurrent migration, or another concrete condition that makes independent progress or reconciliation unsafe; same-file editing alone is insufficient, and genuine blockers remain durable.
 Write the task-specific brief under section 11 before spawning.
 Fill the task subsections according to section 11.
+Every concrete value in worker instructions must name its source and explain why it fits this project; `bin/fm-fresh-reader.py` checks number-bearing and one-way briefs before dispatch.
 When a project's `data/projects.md` entry declares an open-questions `<relative path>` register, `bin/fm-brief.sh` adds the open-question dependencies section to its ship briefs and the spawn refuses a brief without it, or one naming a question still open without a scoped provisional default carrying its authorization date, so name every register question the work depends on (`bin/fm-project-mode.sh` owns the declaration and `bin/fm-open-questions-lib.sh` the line forms).
 
 ### Dispatch and supervision handoff
@@ -496,6 +497,8 @@ Each skill owns its own daemon procedure, which is otherwise identical; these sa
 For the full `stuck-crewmate-recovery` trigger, including a live worker claiming its no-mistakes pipeline is dead, unreachable, or timed out, follow section 13.
 
 ## 9. Escalation and captain etiquette
+
+Before composing a captain-facing question, a `data/captain-questions.md` entry, or an answer that says something cannot be done, load `captain-answer-basis` for goal framing and claim evidence.
 
 **Talk in outcomes, not mechanics.**
 Every captain-facing message must translate internal state into the project outcome, consequence, and next decision.
