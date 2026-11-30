@@ -789,7 +789,7 @@ for a in "$@"; do
   --routing-reason=*) ROUTING_REASON=${a#--routing-reason=} ;;
   --routing-provider) want_value=routing-provider ;;
   --routing-provider=*) ROUTING_PROVIDER=${a#--routing-provider=} ;;
-  --fresh-reader-override-reason) want_value=fresh-reader-override-reason ;;
+  --fresh-reader-override-reason) want_value='fresh-reader-override-reason' ;;
   --fresh-reader-override-reason=*) FRESH_READER_OVERRIDE_REASON=${a#--fresh-reader-override-reason=}; FRESH_READER_OVERRIDE_SET=1 ;;
   *) POS+=("$a") ;;
   esac
@@ -2919,9 +2919,11 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
     exit 1
   fi
   if [ "$RELAUNCH" -eq 0 ]; then
-    fresh_reader_args=()
-    [ -z "$FRESH_READER_OVERRIDE_REASON" ] || fresh_reader_args+=(--override-reason "$FRESH_READER_OVERRIDE_REASON")
-    FM_HOME="$FM_HOME" python3 "$SCRIPT_DIR/fm-fresh-reader.py" "$BRIEF" "${fresh_reader_args[@]}" || exit 1
+    if [ -n "$FRESH_READER_OVERRIDE_REASON" ]; then
+      FM_HOME="$FM_HOME" python3 "$SCRIPT_DIR/fm-fresh-reader.py" "$BRIEF" --override-reason "$FRESH_READER_OVERRIDE_REASON" || exit 1
+    else
+      FM_HOME="$FM_HOME" python3 "$SCRIPT_DIR/fm-fresh-reader.py" "$BRIEF" || exit 1
+    fi
   fi
   OPEN_QUESTIONS_DECLARED=0
   if [ "$KIND" = ship ] && [ "$RELAUNCH" -eq 0 ]; then

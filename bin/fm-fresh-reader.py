@@ -28,7 +28,7 @@ ISSUE_TEXT = {
     "number_source": "a concrete value may lack its source or this-project fit",
 }
 ONE_WAY = re.compile(r"\b(store[- ]upload|upload to (?:google )?play|upload to app store|release[- ]promotion|promote (?:a |the )?release|public[- ]post|publish (?:a |the )?post|delet(?:e|ion|ing))\b", re.I)
-NUMBER = re.compile(r"(?<![A-Za-z])(?:\+|-)?\d[\d,.]*(?![A-Za-z])")
+NUMBER = re.compile(r"(?<![A-Za-z0-9_./-])(?:\+|-)?\d[\d,.]*(?![A-Za-z0-9_./-])")
 
 
 def task_sections(brief):

@@ -62,6 +62,10 @@ with tempfile.TemporaryDirectory() as temp:
     skip = subprocess.run(command, env=env, capture_output=True, text=True)
     assert skip.returncode == 0 and 'skipped' in skip.stdout and len(requests) == 3, skip
 
+    brief.write_text("# Task\n## Captain's intent\nCheck the display.\n## Firstmate spec\nVerify focus-1-a in the current fixture.\n")
+    identifier_skip = subprocess.run(command, env=env, capture_output=True, text=True)
+    assert identifier_skip.returncode == 0 and 'skipped' in identifier_skip.stdout and len(requests) == 3, identifier_skip
+
     brief.write_text("# Task\n## Captain's intent\nPrepare the release.\n## Firstmate spec\nPerform a store-upload after approval.\n")
     missing_key_env = {key: value for key, value in env.items() if key != 'TYPESAFE_API_KEY'}
     missing = subprocess.run(command, env=missing_key_env, capture_output=True, text=True)
@@ -71,5 +75,5 @@ with tempfile.TemporaryDirectory() as temp:
     remote = subprocess.run(command, env=remote_endpoint_env, capture_output=True, text=True)
     assert remote.returncode == 1 and 'local loopback' in remote.stderr and len(requests) == 3, remote
 server.shutdown()
-print('ok - fresh-reader: 6 executable cases, 3 model requests, 1 skip, 2 unavailable-read refusals')
+print('ok - fresh-reader: 7 executable cases, 3 model requests, 2 skips, 2 unavailable-read refusals')
 PY
