@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Merge a task's PR or MR after recording pr= and any available pr_head= through
 # bin/fm-pr-check.sh, so teardown can verify landed work after squash merges.
+# A taskless URL uses the same live preflight and merge proof, then records a
+# confirmed outcome under a URL-derived ID without publishing task metadata.
 # The full canonical URL is parsed by bin/fm-pr-lib.sh. A GitHub pull request is
 # addressed through gh by the derived owner and repository; a GitLab merge
 # request is addressed through glab by the project URL rebuilt from the parsed
@@ -90,8 +92,10 @@
 # Extra args must not include --repo or -R in any form, including a bundled
 # short-option cluster such as -yR, because the repository comes only from the
 # URL, nor --sha or --match-head-commit because the head comes only from the
-# live read. An existing task-meta pr= must equal the requested canonical URL;
-# a task cannot be rebound here. Auto-merge (--auto), a protection bypass
+# live read. A different recorded pr= is replaced by the verified URL so the
+# same live gates apply to every PR. With no task ID, a URL-derived outcome ID
+# records a confirmed synchronous merge without adding a phantom task record.
+# Auto-merge (--auto), a protection bypass
 # (--admin), and branch
 # deletion (--delete-branch, -d and short-flag clusters, and GitLab's
 # --remove-source-branch) are refused by default; --attended-override, parsed
@@ -99,7 +103,7 @@
 # explicit captain instruction and never skips the live green check, the
 # away-grant check, or a captain hold.
 #
-# Usage: fm-pr-merge.sh <task-id> <pr-url> [--attended-override] [--allow-red <check-name>] [-- <extra forge merge args>]
+# Usage: fm-pr-merge.sh [<task-id>] <pr-url> [--attended-override] [--allow-red <check-name>] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -125,13 +129,34 @@ STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
 # shellcheck source=bin/fm-afk-contract.sh
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 
-if [ "$#" -lt 2 ]; then
+if [ "$#" -lt 1 ]; then
   echo "error: invalid PR merge request" >&2
   exit 2
 fi
-ID=$1
-RAW_URL=$2
-if ! fm_pr_task_id_valid "$ID" || ! fm_pr_url_parse "$RAW_URL"; then
+TASKLESS=false
+case "$1" in
+  https://*)
+    TASKLESS=true
+    RAW_URL=$1
+    shift
+    ;;
+  *)
+    [ "$#" -ge 2 ] || { echo "error: invalid PR merge request" >&2; exit 2; }
+    ID=$1
+    RAW_URL=$2
+    shift 2
+    ;;
+esac
+if ! fm_pr_url_parse "$RAW_URL"; then
+  echo "error: invalid PR merge request" >&2
+  exit 2
+fi
+if [ "$TASKLESS" = true ]; then
+  # The checksum names the outcome record only. The canonical URL remains in
+  # the outcome marker and wake, so a collision cannot prove a different URL.
+  ID="merge-only-$(printf '%s' "$FM_PR_URL" | cksum | awk '{print $1}')"
+fi
+if ! fm_pr_task_id_valid "$ID"; then
   echo "error: invalid PR merge request" >&2
   exit 2
 fi
@@ -145,7 +170,6 @@ PR_NUMBER=$FM_PR_NUMBER
 # glab resolves the instance from the project URL passed to -R, so the host is
 # rebuilt from the parsed identity rather than read from any ambient default.
 PROJECT_URL="https://$FM_PR_HOST/$FM_PR_PATH"
-shift 2
 ATTENDED_OVERRIDE=false
 ALLOW_RED=()
 while [ "$#" -gt 0 ]; do
@@ -319,15 +343,17 @@ META="$STATE/$ID.meta"
 . "$SCRIPT_DIR/fm-lease-lib.sh"
 fm_lease_forbid_branch "PR merge (fm-pr-merge)"
 
-if [ ! -f "$META" ] || [ -L "$META" ]; then
-  echo "error: task metadata is unavailable" >&2
-  exit 1
+if [ "$TASKLESS" = false ]; then
+  if [ ! -f "$META" ] || [ -L "$META" ]; then
+    echo "error: task metadata is unavailable" >&2
+    exit 1
+  fi
+  if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
+    echo "error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
+    exit 1
+  fi
+  MERGE_EXPECTED_SPAWN_GEN=$FM_BACKLOG_META_SPAWN_GEN
 fi
-if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
-  echo "error: PR merge refused: $FM_BACKLOG_TRANSITION_ERROR" >&2
-  exit 1
-fi
-MERGE_EXPECTED_SPAWN_GEN=$FM_BACKLOG_META_SPAWN_GEN
 
 MERGE_CONTROL_LOCK=
 MERGE_META_LOCK=
@@ -339,13 +365,15 @@ merge_control_cleanup() {
 trap merge_control_cleanup EXIT
 MERGE_CONTROL_LOCK="$STATE/.control-$ID.lock"
 fm_lock_acquire_wait "$MERGE_CONTROL_LOCK"
-if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
-  echo "error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR" >&2
-  exit 1
-fi
-if [ "$FM_BACKLOG_META_SPAWN_GEN" != "$MERGE_EXPECTED_SPAWN_GEN" ]; then
-  echo "error: task $ID changed incarnation while waiting to merge; refusing" >&2
-  exit 1
+if [ "$TASKLESS" = false ]; then
+  if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
+    echo "error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR" >&2
+    exit 1
+  fi
+  if [ "$FM_BACKLOG_META_SPAWN_GEN" != "$MERGE_EXPECTED_SPAWN_GEN" ]; then
+    echo "error: task $ID changed incarnation while waiting to merge; refusing" >&2
+    exit 1
+  fi
 fi
 
 # Reading the merge request state needs both tools. Report them together and
@@ -782,7 +810,7 @@ METHODS
   fi
 }
 
-# Recording pr= is what this path exists for and stays mandatory, but ARMING the
+# Recording pr= is mandatory for a task merge, but ARMING the
 # merge poll is supervision, and losing supervision must never block real work.
 # Exactly one failure is treated that way: the poll collision fm-pr-check.sh
 # reports with FM_PR_POLL_COLLISION_STATUS, raised when a Playbot lane
@@ -795,6 +823,7 @@ METHODS
 # fatal exactly as it was, including the state-integrity prepasses that run
 # before the metadata is committed and have nothing to do with supervision.
 record_pr_metadata() {
+  [ "$TASKLESS" = false ] || return 0
   local pr_check_status=0
   "$SCRIPT_DIR/fm-pr-check.sh" "$ID" "$URL" || pr_check_status=$?
   if [ "$pr_check_status" -ne 0 ] \
@@ -811,6 +840,7 @@ record_pr_metadata() {
 }
 
 require_released_captain_hold() {
+  [ "$TASKLESS" = false ] || return 0
   local hold_status=0
   FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     "$SCRIPT_DIR/fm-captain-hold.sh" open "$ID" --distinguish-absent || hold_status=$?
@@ -887,6 +917,7 @@ require_current_away_authority() {
 }
 
 persist_accepted_merge_authority() {
+  [ "$TASKLESS" = false ] || return 0
   local status=0
   MERGE_META_LOCK=$(fm_meta_lock_path "$META") || return 1
   fm_lock_acquire_wait "$MERGE_META_LOCK" || return 1
@@ -924,15 +955,6 @@ refuse_github_queue_while_away() {
   [ "$FM_PR_GITHUB_QUEUE_STATUS" = none ] && return 0
   echo "error: GitHub merge refused while away because the base branch's merge-queue state does not prove an immediate merge; nothing was handed to the forge" >&2
   return 2
-}
-
-require_recorded_pr_identity() {
-  local existing
-  existing=$(grep '^pr=' "$META" | tail -1 | cut -d= -f2- || true)
-  [ -n "$existing" ] || return 0
-  [ "$existing" = "$URL" ] && return 0
-  echo "error: task $ID is bound to $existing, not $URL" >&2
-  return 1
 }
 
 FM_PR_GITHUB_MERGE_ACCEPTED=false
@@ -1063,13 +1085,12 @@ gitlab_confirm_merged() {
   [ "$state" = merged ]
 }
 
-# Record before either forge call. This arms the merge poll without claiming a
+# Record a task PR before either forge call. This arms the merge poll without claiming a
 # landed outcome, so even a provider read failure after a real merge cannot
 # leave teardown without the PR identity it needs to verify the result.
 away_status=0
 require_current_away_authority || away_status=$?
 [ "$away_status" -eq 0 ] || exit "$away_status"
-require_recorded_pr_identity || exit 1
 record_pr_metadata || exit 1
 require_released_captain_hold || exit 1
 
@@ -1086,6 +1107,13 @@ case "$PROVIDER" in
     fi
     FM_PR_GITHUB_CALLER_METHOD=$(caller_merge_method "$@")
     github_verify_mergeable || exit 1
+    if [ "$TASKLESS" = true ]; then
+      github_read_queue_method
+      if [ "$FM_PR_GITHUB_QUEUE_STATUS" != none ] || [ "$FM_PR_GITHUB_AUTO_REQUESTED" = true ]; then
+        echo "error: a taskless PR requires an immediate merge; queue state is not proven absent or --auto was requested" >&2
+        exit 1
+      fi
+    fi
     # The away record is locked first, so this last presence and authority read
     # and the forge command below share one live-owner critical section.
     hold_away_record_for_merge || exit 1
@@ -1137,6 +1165,11 @@ case "$PROVIDER" in
     ;;
   gitlab)
     gitlab_verify_mergeable || exit 1
+    if [ "$TASKLESS" = true ] && { [ "$FM_PR_GITLAB_ASYNC_REQUESTED" = true ] \
+      || [ "$FM_PR_GITLAB_ASYNC_CONFIGURED" = true ]; }; then
+      echo "error: a taskless merge request requires an immediate merge" >&2
+      exit 1
+    fi
     # --sha binds the merge to the head this run verified, so a push that lands
     # in between is refused by GitLab instead of merged unverified. --yes only
     # skips the interactive confirmation, which no supervised run can answer;
