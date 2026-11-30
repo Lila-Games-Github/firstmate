@@ -2864,15 +2864,39 @@ test_away_grant_does_not_bypass_red_or_identity() {
   mkdir -p "$case_dir/wt"
   add_gh_mocks "$case_dir" "$head"
   printf '\npr=https://github.com/example/repo/pull/99\n' >> "$case_dir/state/task-x1.meta"
-  set +e
   run_pr_merge "$case_dir" task-x1 https://github.com/example/repo/pull/85 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "pr-identity: a different recorded URL should merge"
+  assert_logged_gh_merge "$case_dir" 85 example/repo --squash
+  assert_grep 'pr=https://github.com/example/repo/pull/85' "$case_dir/state/task-x1.meta" \
+    "pr-identity: new URL was not recorded"
+  pass "a grant does not bypass red checks, and a different recorded PR uses the green path"
+}
+
+test_taskless_pr_uses_merge_only_record() {
+  local case_dir id rc
+  case_dir=$(make_case taskless-pr)
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" adadadadadadadadadadadadadadadadadadadad
+  run_pr_merge "$case_dir" https://github.com/example/repo/pull/185 \
+    > "$case_dir/stdout" 2> "$case_dir/stderr" || fail "taskless-pr: merge failed"
+  assert_logged_gh_merge "$case_dir" 185 example/repo --squash
+  id="merge-only-$(printf '%s' https://github.com/example/repo/pull/185 | cksum | awk '{print $1}')"
+  assert_absent "$case_dir/state/$id.meta" \
+    "taskless-pr: a synthetic task must not enter fleet inventory"
+  assert_grep "merge landed: $id https://github.com/example/repo/pull/185" "$case_dir/state/.wake-queue" \
+    "taskless-pr: outcome was not recorded"
+  case_dir=$(make_case taskless-red)
+  mkdir -p "$case_dir/wt"
+  add_gh_mocks "$case_dir" adadadadadadadadadadadadadadadadadadadad
+  write_github_red_json "$case_dir" adadadadadadadadadadadadadadadadadadadad ci
+  set +e
+  run_pr_merge "$case_dir" https://github.com/example/repo/pull/186 \
     > "$case_dir/stdout" 2> "$case_dir/stderr"
   rc=$?
   set -e
-  expect_code 1 "$rc" "pr-identity: a different recorded URL must refuse"
-  assert_grep 'is bound to https://github.com/example/repo/pull/99' "$case_dir/stderr" \
-    "pr-identity: refusal did not name the recorded URL"
-  pass "a grant does not bypass red checks, and a recorded pr= must match the URL"
+  expect_code 1 "$rc" "taskless-red: red checks must refuse"
+  assert_no_grep '^pr merge ' "$case_dir/gh.log" "taskless-red: forge merge ran"
+  pass "taskless PR uses the same green and outcome path without a phantom task"
 }
 
 test_unreadable_away_record_refuses_merge() {
@@ -3194,6 +3218,7 @@ test_away_grant_and_yolo_and_hold_for_return
 test_away_posture_refuses_asynchronous_merge_paths
 test_away_plan_gated_403_does_not_block_the_merge
 test_away_grant_does_not_bypass_red_or_identity
+test_taskless_pr_uses_merge_only_record
 test_unreadable_away_record_refuses_merge
 test_away_record_cannot_change_between_the_authority_read_and_the_merge
 test_a_grant_revoked_before_the_merge_refuses_it
