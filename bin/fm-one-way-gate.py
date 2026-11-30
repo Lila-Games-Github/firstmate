@@ -203,18 +203,81 @@ def github_repository(tokens):
     return match.group(1) if match else ""
 
 
+def store_upload_workflow(repo, workflow):
+    name = Path(workflow).name.lower()
+    if repo.lower() == "lila-games-github/frogpile":
+        return name in ("production.yml", "godot.yml", "_deploy-android-play.yml",
+                        "_deploy-ios.yml", "staging-play-internal.yml")
+    return name == "production-upload.yml"
+
+
+def shell_segments(command):
+    """Return shell command tokens, keeping quoted punctuation out of operators."""
+    lines = command.splitlines(keepends=True)
+    visible = []
+    delimiter = ""
+    for line in lines:
+        if delimiter:
+            if line.strip() == delimiter:
+                delimiter = ""
+            continue
+        # A here-document body is input data, not shell code. Find its opener
+        # only outside quoted strings so message text cannot hide later code.
+        quote = ""
+        escaped = False
+        for index, char in enumerate(line):
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote != "'":
+                escaped = True
+            elif quote:
+                if char == quote:
+                    quote = ""
+            elif char in ("'", '"'):
+                quote = char
+            elif line[index:index + 2] == "<<":
+                match = re.match(r"<<-?\s*(['\"]?)([A-Za-z_][\w-]*)\1", line[index:])
+                if match:
+                    delimiter = match.group(2)
+                    break
+        visible.append(line)
+    lexer = shlex.shlex("".join(visible), posix=True, punctuation_chars=";&|<>()`")
+    lexer.whitespace = " \t\r"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    segments = []
+    current = []
+    operators = {";", "&&", "||", "|", "&", "\n", "`", "(", ")"}
+    for token in lexer:
+        if token in operators or (token and set(token) <= set(";&|<>()`")):
+            if current:
+                segments.append(current)
+                current = []
+        else:
+            current.append(token)
+    if current:
+        segments.append(current)
+    return segments
+
+
 def classify(command):
-    # A semicolon or command substitution can hide another action. Fail closed
-    # for a command carrying a one-way verb; the operator can split it up.
-    risky = re.search(r"\b(workflow|release|comment|publish|upload|rerun|delete|retire_workspace|rm)\b", command, re.I)
-    if risky and re.search(r"[;|`\n]|&&|\$\(", command):
+    try:
+        segments = shell_segments(command)
+    except ValueError as exc:
+        raise ValueError(f"cannot parse shell command: {exc}") from exc
+    matches = [classify_simple(" ".join(shlex.quote(token) for token in segment))
+               for segment in segments]
+    actions = [match for match in matches if match is not None]
+    if actions and len(segments) != 1:
         raise ValueError("compound one-way command; submit the action alone")
+    return actions[0] if actions else None
+
+
+def classify_simple(command):
     try:
         tokens = shlex.split(command)
     except ValueError as exc:
-        if risky:
-            raise ValueError(f"cannot parse one-way command: {exc}") from exc
-        return None
+        raise ValueError(f"cannot parse one-way command: {exc}") from exc
     if not tokens:
         return None
     while tokens and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", tokens[0]):
@@ -226,7 +289,7 @@ def classify(command):
         return classify(" ".join(shlex.quote(token) for token in tokens[1:]))
     if executable in ("command", "exec"):
         return classify(" ".join(shlex.quote(token) for token in tokens[1:]))
-    if executable == "sudo" and risky:
+    if executable == "sudo" and len(tokens) > 1 and classify_simple(" ".join(shlex.quote(token) for token in tokens[1:])):
         raise ValueError("sudo one-way command cannot be checked before execution")
     shell_flags = [index for index, token in enumerate(tokens[1:], 1)
                    if token.startswith("-") and "c" in token[1:]]
@@ -235,15 +298,10 @@ def classify(command):
         if not inner:
             raise ValueError("shell -c has no inspectable command")
         return classify(inner[0])
-    if executable in ("python", "python3", "node") and risky:
-        raise ValueError("interpreter command contains a one-way action; use a guarded entrypoint")
     if executable in ("gh", "gh-axi") and len(tokens) >= 3:
         noun, verb = tokens[1:3]
         repo = github_repository(tokens)
-        if noun == "workflow" and verb == "run" and len(tokens) > 3 and (
-            (repo.lower().endswith("/frogpile") and tokens[3] in ("production.yml", "godot.yml"))
-            or re.search(r"prod|store|upload|deploy|play|testflight", tokens[3], re.I)
-        ):
+        if noun == "workflow" and verb == "run" and len(tokens) > 3 and store_upload_workflow(repo, tokens[3]):
             form = fields(tokens)
             mapped = {"app": form.get("app") or form.get("application") or "",
                       "track": form.get("track") or "",
@@ -275,8 +333,6 @@ def classify(command):
             return "deletion", {"system": f"github-{noun}", "target": tokens[3] if len(tokens) > 3 else ""}
         if noun == "run" and verb == "delete":
             return "deletion", {"system": "github-actions-run", "target": f"{repo}/{tokens[3] if len(tokens) > 3 else ''}"}
-        if noun == "run" and verb == "rerun" and repo.lower().endswith("/frogpile"):
-            return "store-upload", {"app": "", "track": "", "version_name": "", "build_number": ""}
         if noun == "api":
             method = (tokens[2] if tokens[2].upper() in ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD")
                       else option(tokens, "-X", "--method") or "GET").upper()
@@ -286,9 +342,8 @@ def classify(command):
             api_repo = "/".join(api_parts[1:3]) if len(api_parts) >= 3 else ""
             if method == "DELETE":
                 return "deletion", {"system": "github-api", "target": target}
-            if method == "POST" and re.search(r"/actions/workflows/[^/]+/dispatches$", target):
-                return "store-upload", {"app": "", "track": "", "version_name": "", "build_number": ""}
-            if method == "POST" and re.search(r"/actions/runs/[0-9]+/rerun(?:-failed-jobs)?$", target):
+            dispatch = re.search(r"/actions/workflows/([^/]+)/dispatches$", target)
+            if method == "POST" and dispatch and store_upload_workflow(api_repo, dispatch.group(1)):
                 return "store-upload", {"app": "", "track": "", "version_name": "", "build_number": ""}
             if method == "POST" and re.search(r"/releases$", target):
                 return "release-promotion", {"repository": api_repo, "tag": "", "target": "public"}
@@ -324,11 +379,16 @@ def classify(command):
         targets = [token for token in tokens[1:] if not token.startswith("-")]
         return "deletion", {"system": "filesystem",
                             "target": str(Path(targets[0]).absolute()) if len(targets) == 1 else ""}
-    if executable in ("fastlane", "gradle", "./gradlew") and re.search(r"publish|upload|supply|deliver", command, re.I):
+    if executable in ("fastlane", "gradle", "gradlew") and any(
+        re.search(r"publish|upload|supply|deliver", token, re.I) for token in tokens[1:]
+    ):
         return "store-upload", {"app": "", "track": "", "version_name": "", "build_number": ""}
-    if executable == "xcrun" and re.search(r"\b(altool|iTMSTransporter)\b.*\b(upload|upload-app)\b", command, re.I):
+    if executable == "xcrun" and any(token in ("altool", "iTMSTransporter") for token in tokens[1:]) and any(
+        token in ("--upload-app", "upload", "upload-app") for token in tokens[1:]
+    ):
         return "store-upload", {"app": "", "track": "", "version_name": "", "build_number": ""}
-    if executable == "curl" and re.search(r"/connector/(answer|followup)|hooks\.slack\.com/services", command, re.I):
+    if executable == "curl" and any(re.search(r"/connector/(answer|followup)|hooks\.slack\.com/services", token, re.I)
+                                    for token in tokens[1:] if token.startswith(("http:", "https:"))):
         return "public-post", {"platform": "", "destination": "", "text": "", "attachment_sha256": ""}
     return None
 

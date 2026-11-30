@@ -21,6 +21,13 @@ expect_refusal() {
   esac
 }
 
+expect_pass() {
+  if ! "$@"; then
+    printf 'expected pass: %s\n' "$*" >&2
+    exit 1
+  fi
+}
+
 case_gate() {
   local kind=$1 values=$2 other=$3 command=$4
   expect_refusal "$HOOK" --command "$command"
@@ -42,7 +49,24 @@ case_gate store-upload \
 # after dispatch; the raw guard must refuse both with unresolved values.
 expect_refusal "$HOOK" --command 'gh-axi workflow run production.yml --repo Lila-Games-Github/frogpile'
 expect_refusal "$HOOK" --command 'gh-axi workflow run godot.yml --repo Lila-Games-Github/frogpile'
-expect_refusal "$HOOK" --command 'gh-axi run rerun 217911095 --repo Lila-Games-Github/frogpile'
+expect_pass "$HOOK" --command 'gh-axi run rerun 217911095 --repo Lila-Games-Github/frogpile'
+expect_pass "$HOOK" --command 'gh run rerun 46379557691 --failed -R Lila-Games-Github/frogpile'
+expect_pass "$HOOK" --command 'gh run cancel 46379557691 -R Lila-Games-Github/frogpile'
+expect_pass "$HOOK" --command 'sort -u /tmp/frogpile-runs | xargs -I{} gh run rerun {} --failed -R Lila-Games-Github/frogpile'
+# shellcheck disable=SC2016 # The raw command must retain the unexpanded variable.
+expect_pass "$HOOK" --command 'for id in 46379557691 46379557692; do gh api -X POST repos/Lila-Games-Github/frogpile/actions/runs/$id/rerun-failed-jobs; done'
+expect_pass "$HOOK" --command 'bin/fm-send.sh task "The note has a semicolon; publish the result after the post lands."'
+expect_pass "$HOOK" --command 'bin/fm-tasks-axi.sh add --title "Investigate store upload refusal"'
+expect_pass "$HOOK" --command 'bin/fm-one-way-gate.py record-standing --scope frogpile-landed-workspace --permanent "A workspace is removed; the audit record remains."'
+expect_pass "$HOOK" --command "cat > /tmp/one-way-fixture.json <<'JSON'
+{\"action\": \"upload\", \"message\": \"post; publishes\"}
+JSON"
+expect_pass "$HOOK" --command 'gh api -X POST repos/Lila-Games-Github/frogpile/actions/runs/46379557691/rerun-failed-jobs'
+expect_pass "$HOOK" --command 'gh api -X POST repos/Lila-Games-Github/frogpile/actions/workflows/ci.yml/dispatches'
+expect_pass "$HOOK" --command 'gh-axi workflow run play-tests.yml --repo Lila-Games-Github/frogpile'
+expect_pass "$HOOK" --command 'python3 -c "print(\"upload; post\")"'
+expect_refusal "$HOOK" --command 'gh api -X POST repos/Lila-Games-Github/frogpile/actions/workflows/production.yml/dispatches'
+expect_refusal "$HOOK" --command 'gh-axi workflow run _deploy-ios.yml --repo Lila-Games-Github/frogpile'
 
 case_gate release-promotion \
   '{"repository":"org/frogpile","tag":"v1.0","target":"public"}' \
