@@ -2,6 +2,11 @@
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
 # Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--landing-branch <branch>] [--base-health-receipt <path>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--routing-rule <matched-rule>|--routing-reason <manual-override-reason>] [--routing-provider <provider>]
+#        Add --fresh-reader-override-reason <reason> only for a reviewed, explicit exception to the pre-send read.
+#   Before a fresh ship or scout is sent, fm-fresh-reader.py inspects the task
+#   instructions for concrete numbers or a named one-way action and asks one
+#   cheap model read against only the Captain's intent and instructions.
+#   Findings and unavailable reads refuse; a reasoned override is recorded.
 #        fm-spawn.sh <task-id> <project-dir> --scout [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--routing-rule <matched-rule>|--routing-reason <manual-override-reason>] [--routing-provider <provider>]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--routing-reason <manual-selection-reason>] [--routing-provider <provider>] --secondmate
 #   Fresh local dispatches check the selected provider's prepaid USD credits
@@ -652,6 +657,8 @@ TRACEPARENT_ARG=
 ROUTING_RULE=
 ROUTING_REASON=
 ROUTING_PROVIDER=
+FRESH_READER_OVERRIDE_REASON=
+FRESH_READER_OVERRIDE_SET=0
 HARNESS_SET=0
 MODEL_SET=0
 EFFORT_SET=0
@@ -712,6 +719,7 @@ for a in "$@"; do
     routing-rule) ROUTING_RULE=$a ;;
     routing-reason) ROUTING_REASON=$a ;;
     routing-provider) ROUTING_PROVIDER=$a ;;
+    fresh-reader-override-reason) FRESH_READER_OVERRIDE_REASON=$a; FRESH_READER_OVERRIDE_SET=1 ;;
     *)
       echo "error: internal parser state for --$want_value" >&2
       exit 1
@@ -781,11 +789,21 @@ for a in "$@"; do
   --routing-reason=*) ROUTING_REASON=${a#--routing-reason=} ;;
   --routing-provider) want_value=routing-provider ;;
   --routing-provider=*) ROUTING_PROVIDER=${a#--routing-provider=} ;;
+  --fresh-reader-override-reason) want_value='fresh-reader-override-reason' ;;
+  --fresh-reader-override-reason=*) FRESH_READER_OVERRIDE_REASON=${a#--fresh-reader-override-reason=}; FRESH_READER_OVERRIDE_SET=1 ;;
   *) POS+=("$a") ;;
   esac
 done
 [ -z "$want_value" ] || {
   echo "error: --$want_value requires a value" >&2
+  exit 1
+}
+[ "$FRESH_READER_OVERRIDE_SET" -eq 0 ] || [ -n "${FRESH_READER_OVERRIDE_REASON//[[:space:]]/}" ] || {
+  echo "error: --fresh-reader-override-reason requires a nonempty reason" >&2
+  exit 1
+}
+[ "$FRESH_READER_OVERRIDE_SET" -eq 0 ] || { [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ]; } || {
+  echo "error: --fresh-reader-override-reason applies only to a fresh ship or scout brief" >&2
   exit 1
 }
 [ "$HARNESS_SET" -eq 0 ] || [ -n "$HARNESS_ARG" ] || {
@@ -1513,6 +1531,7 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$ROUTING_RULE" ] || shared_args+=(--routing-rule "$ROUTING_RULE")
   [ -z "$ROUTING_REASON" ] || shared_args+=(--routing-reason "$ROUTING_REASON")
   [ -z "$ROUTING_PROVIDER" ] || shared_args+=(--routing-provider "$ROUTING_PROVIDER")
+  [ -z "$FRESH_READER_OVERRIDE_REASON" ] || shared_args+=(--fresh-reader-override-reason "$FRESH_READER_OVERRIDE_REASON")
   [ -z "$BACKEND_ARG" ] || shared_args+=(--backend "$BACKEND_ARG")
   # One delivery contract applies to every pair in a batch, exactly like the shared
   # harness. Each pair still re-validates it against its own brief, so a batch
@@ -2898,6 +2917,13 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   if ADDRESS_LINE=$(fm_brief_intent_address_line "$BRIEF"); then
     echo "error: $BRIEF ## Captain's intent has an operator-address line: $ADDRESS_LINE; write the captain's actual words without a Captain label or address before spawn, since the heading already records provenance" >&2
     exit 1
+  fi
+  if [ "$RELAUNCH" -eq 0 ]; then
+    if [ -n "$FRESH_READER_OVERRIDE_REASON" ]; then
+      FM_HOME="$FM_HOME" python3 "$SCRIPT_DIR/fm-fresh-reader.py" "$BRIEF" --override-reason "$FRESH_READER_OVERRIDE_REASON" || exit 1
+    else
+      FM_HOME="$FM_HOME" python3 "$SCRIPT_DIR/fm-fresh-reader.py" "$BRIEF" || exit 1
+    fi
   fi
   OPEN_QUESTIONS_DECLARED=0
   if [ "$KIND" = ship ] && [ "$RELAUNCH" -eq 0 ]; then

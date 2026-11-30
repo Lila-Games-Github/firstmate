@@ -56,6 +56,7 @@ case "${0##*/}" in
   fm-lane-send.test.sh) key=lane-send; count=6 ;;
   fm-farm-results.test.sh) key=farm-results; count=9 ;;
   fm-pr-wait.test.sh) key=pr-wait; count=1 ;;
+  fm-fresh-reader.test.sh) key=fresh-reader; count=1 ;;
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
   fm-remote-child-check.test.sh) key=remote-child; count=1 ;;
@@ -95,6 +96,7 @@ SH
     fm-lane-send.test.sh \
     fm-farm-results.test.sh \
     fm-pr-wait.test.sh \
+    fm-fresh-reader.test.sh \
     fm-remote-landing.test.sh \
     fm-task-delivery.test.sh \
     fm-remote-child-check.test.sh
@@ -124,6 +126,7 @@ run_fixture() {
     FM_STOCK_BASH_LANE_SEND_TIMEOUT=1 \
     FM_STOCK_BASH_FARM_RESULTS_TIMEOUT=1 \
     FM_STOCK_BASH_PR_WAIT_TIMEOUT=1 \
+    FM_STOCK_BASH_FRESH_READER_TIMEOUT=1 \
     "$@" /bin/bash bin/fm-stock-bash-compat.sh 2>&1)
 }
 
@@ -156,7 +159,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 20 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 21 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -185,7 +188,7 @@ test_every_hung_consumer_is_named_and_streamed() {
       || fail "$key must emit exactly one explicit verdict"
     assert_contains "$out" "one or more stock macOS Bash consumers failed" \
       "$key timeout produces the final compatibility verdict"
-    if [ "$key" != merge ] && [ "$key" != landing-conflicts ] && [ "$key" != doorbell ] && [ "$key" != lane-send ] && [ "$key" != farm-results ]; then
+    if [ "$key" != merge ] && [ "$key" != landing-conflicts ] && [ "$key" != doorbell ] && [ "$key" != lane-send ] && [ "$key" != farm-results ] && [ "$key" != fresh-reader ]; then
       assert_contains "$out" "later consumer completed" \
         "$key timeout does not suppress the later PR 19 consumer"
     fi
@@ -207,6 +210,7 @@ doorbell|worker gate and job doorbells
 lane-send|lane test-service completion delivery
 farm-results|fallback farm-result delivery and submit worker binding
 pr-wait|PR wait deadline and one-rerun observer
+fresh-reader|fresh-reader pre-send model contract
 EOF
   pass "stock Bash compatibility: every hung consumer is named, streamed, and independently bounded"
 }

@@ -285,7 +285,7 @@ family_for_basename() {
   case "$1" in
     fm-arm-pretool-check.test.sh|fm-ask-user-authority.test.sh|\
     fm-bearings-board.test.sh|\
-    fm-brief.test.sh|fm-vendor-auth-probe.test.sh|\
+    fm-brief.test.sh|fm-fresh-reader.test.sh|fm-vendor-auth-probe.test.sh|\
     fm-calm-pi-extension.test.sh|fm-cd-pretool-check.test.sh|\
     fm-classify-decision-key.test.sh|\
     fm-composer-ghost.test.sh|fm-composer-lib.test.sh|\
@@ -735,6 +735,7 @@ tests/fm-dispatch-resolve.test.sh 4397
 tests/fm-documentation-audiences.test.sh 847
 tests/fm-extension-binding.test.sh 9053
 tests/fm-farm-results.test.sh 9007
+tests/fm-fresh-reader.test.sh 300
 tests/fm-fleet-snapshot-view.test.sh 17465
 tests/fm-fleet-sync.test.sh 35983
 tests/fm-gate-refuse.test.sh 5328
@@ -1650,6 +1651,9 @@ families_for_changed_path() {
     bin/fm-open-questions-lib.sh)
       printf '%s\n' '__script__:fm-brief.test.sh'
       printf '%s\n' '__script__:fm-spawn-pool-base-freshen.test.sh'
+      ;;
+    bin/fm-fresh-reader.py)
+      printf '%s\n' '__script__:fm-fresh-reader.test.sh'
       ;;
     bin/fm-dispatch-preflight-lib.sh)
       printf '%s\n' '__script__:fm-dispatch-preflight.test.sh'

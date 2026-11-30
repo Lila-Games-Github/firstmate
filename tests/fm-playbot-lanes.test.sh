@@ -4066,6 +4066,18 @@ home_dispatch() {  # <arguments-json>
     rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"dispatch\",\"arguments\":$(node -e 'process.stdout.write(JSON.stringify({engineDependent:false,...JSON.parse(process.argv[1])}))' "$1")}}"
 }
 
+# The marked lane pre-send check runs before Playbot sees a number-bearing brief.
+fresh_reader_message=$(node -e 'process.stdout.write(JSON.stringify({project: JSON.parse(process.argv[1]), thread: "chat-worker-alt", message: "Execution contract: workspace=lane\n# Task\n## Captain\x27s intent\nUse small build numbers.\n## Firstmate spec\nUse +30 from another project.\n"}))' "$worker_json")
+fresh_reader_calls_before=$(wc -l < "$FIXTURE_ROOT/ipc-calls.jsonl")
+fresh_reader_out=$(TYPESAFE_API_KEY='' home_dispatch "$fresh_reader_message")
+OUT="$fresh_reader_out" node --no-warnings <<'NODE' || fail "marked lane fresh-reader refusal was missing: $fresh_reader_out"
+const message = JSON.parse(process.env.OUT).error?.message ?? "";
+if (!message.includes("fresh-reader: refused") || !message.includes("key unavailable")) process.exit(1);
+NODE
+[ "$(wc -l < "$FIXTURE_ROOT/ipc-calls.jsonl")" = "$fresh_reader_calls_before" ] \
+  || fail "marked lane fresh-reader refusal still contacted Playbot"
+pass "fm-playbot-lanes: marked number-bearing brief refuses before Playbot send when its reader is unavailable"
+
 # Both read through their own owner rather than by inspecting the trust file's
 # or the check's bytes here.
 check_file_mode() {  # <path>
