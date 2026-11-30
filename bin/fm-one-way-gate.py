@@ -3,6 +3,9 @@
 
 Usage: fm-one-way-gate.py record|check|consume --kind KIND --values JSON
        [--words VERBATIM --source SOURCE --permanent CONSEQUENCE]
+       [--scope frogpile-landed-workspace]
+       fm-one-way-gate.py record-standing --scope SCOPE --words VERBATIM
+       --source SOURCE --permanent CONSEQUENCE
        fm-one-way-gate.py shell --command COMMAND
 
 The private ledger is FM_HOME/state/one-way-gate/grants.jsonl. A private lock
@@ -12,6 +15,10 @@ for the exact canonical values and is consumed once. Record only a product
 owner's explicit words for those values; SOURCE identifies where they appear.
 SHELL checks command strings before execution. It consumes a grant for a raw
 one-way command; in-repo scripts call CONSUME immediately before their action.
+Standing grants are limited to a dedicated FrogPile staging/Play-internal
+dispatch and to FrogPile Playbot retirement after its development-landing
+inspection passes. Each use is appended to the audit ledger without consuming
+the standing approval.
 """
 
 import argparse
@@ -42,6 +49,10 @@ CONSEQUENCES = {
     "release-promotion": "The release becomes visible to users and may be downloaded or cached.",
     "public-post": "The post becomes public and may be copied or archived.",
     "deletion": "The target may be permanently removed, including its unlanded data.",
+}
+STANDING_SCOPES = {
+    "frogpile-staging-play-internal": "store-upload",
+    "frogpile-landed-workspace": "deletion",
 }
 
 
@@ -99,21 +110,28 @@ def locked_ledger(path):
                 fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
-def transact(kind, values, action, words="", source="", permanent=""):
+def transact(kind, values, action, words="", source="", permanent="", standing_scope=""):
     path = ledger_path()
     with locked_ledger(path) as handle:
         handle.seek(0)
         rows = [json.loads(line) for line in handle if line.strip()]
-        if action == "record":
+        if action in ("record", "record-standing"):
             if not words.strip() or not source.strip() or not permanent.strip():
                 raise ValueError("record requires verbatim --words, --source, and --permanent")
             if len(words) > 4096 or len(source) > 1024 or len(permanent) > 2048:
                 raise ValueError("record field too long")
-            if any(row.get("event") == "go" and row.get("source") == source for row in rows):
+            if any(row.get("event") in ("go", "standing") and row.get("source") == source for row in rows):
                 raise ValueError("this source already recorded one go")
-            entry = {"event": "go", "id": uuid.uuid4().hex, "kind": kind,
+            entry = {"event": "standing" if action == "record-standing" else "go",
+                     "id": uuid.uuid4().hex, "kind": kind,
                      "values": values, "words": words, "source": source,
                      "permanent": f"{CONSEQUENCES[kind]} {permanent}", "at": int(time.time())}
+            if action == "record-standing":
+                if standing_scope not in STANDING_SCOPES or STANDING_SCOPES[standing_scope] != kind:
+                    raise ValueError("unknown standing scope")
+                if any(row.get("event") == "standing" and row.get("scope") == standing_scope for row in rows):
+                    raise ValueError("this standing scope already has one go")
+                entry["scope"] = standing_scope
             handle.write(json.dumps(entry, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
@@ -122,16 +140,31 @@ def transact(kind, values, action, words="", source="", permanent=""):
         matches = [row for row in rows if row.get("event") == "go"
                    and row["id"] not in used and row["kind"] == kind
                    and row["values"] == values]
+        if not matches and standing_scope:
+            if STANDING_SCOPES.get(standing_scope) != kind or not standing_matches(standing_scope, values):
+                raise PermissionError(f"{kind} refused: values={json.dumps(values, sort_keys=True)}; "
+                                      f"{CONSEQUENCES[kind]} Standing scope does not cover these values.")
+            matches = [row for row in rows if row.get("event") == "standing" and row.get("scope") == standing_scope]
         if not matches:
             raise PermissionError(f"{kind} refused: values={json.dumps(values, sort_keys=True)}; "
                                   f"{CONSEQUENCES[kind]} Record the product owner's go for this exact action.")
         grant = matches[0]
         if action == "consume":
-            handle.write(json.dumps({"event": "used", "id": grant["id"],
+            event = "standing-use" if grant["event"] == "standing" else "used"
+            handle.write(json.dumps({"event": event, "id": grant["id"],
+                                     "values": values if event == "standing-use" else None,
                                      "at": int(time.time())}, sort_keys=True) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
         return grant["id"]
+
+
+def standing_matches(scope, values):
+    if scope == "frogpile-staging-play-internal":
+        return values.get("app", "").lower() == "frogpile" and values.get("track") == "internal"
+    if scope == "frogpile-landed-workspace":
+        return values.get("system") == "playbot-workspace" and bool(values.get("target"))
+    return False
 
 
 def option(tokens, *names):
@@ -216,7 +249,13 @@ def classify(command):
                       "track": form.get("track") or "",
                       "version_name": form.get("version_name") or form.get("version") or "",
                       "build_number": form.get("build_number") or form.get("version_code") or ""}
-            return "store-upload", mapped
+            standing = ("frogpile-staging-play-internal"
+                        if repo.lower() == "lila-games-github/frogpile"
+                        and tokens[3] == "staging-play-internal.yml"
+                        and option(tokens, "--ref") == "staging"
+                        and mapped["app"].lower() == "frogpile"
+                        and mapped["track"] == "internal" else "")
+            return "store-upload", mapped, standing
         if noun == "release" and verb in ("create", "edit"):
             if verb == "edit" and "--draft=false" not in tokens and "--draft" not in tokens:
                 return None
@@ -296,13 +335,14 @@ def classify(command):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("record", "check", "consume", "shell"))
+    parser.add_argument("action", choices=("record", "record-standing", "check", "consume", "shell"))
     parser.add_argument("--kind")
     parser.add_argument("--values")
     parser.add_argument("--words", default="")
     parser.add_argument("--source", default="")
     parser.add_argument("--permanent", default="")
     parser.add_argument("--command")
+    parser.add_argument("--scope", default="")
     args = parser.parse_args()
     try:
         if args.action == "shell":
@@ -311,22 +351,34 @@ def main():
             match = classify(args.command)
             if match is None:
                 return 0
-            kind, obj = match
+            kind, obj, *scope = match
+            standing_scope = scope[0] if scope else ""
             if "$" in args.command or (kind == "deletion" and re.search(r"[*?\[\]~]", obj.get("target", ""))):
                 raise ValueError(f"{kind} refused: dynamic shell values cannot be bound to a go; "
                                  f"{CONSEQUENCES[kind]} Submit concrete literal values.")
             try:
                 values = values_for(kind, json.dumps(obj))
             except ValueError as exc:
-                visible = {key: value or "<unresolved>" for key, value in obj.items()}
-                raise ValueError(f"{kind} refused: observed values={json.dumps(visible, sort_keys=True)}; "
-                                 f"{CONSEQUENCES[kind]} {exc}") from exc
-            print(transact(kind, values, "consume"))
+                if standing_scope and obj.get("app") and obj.get("track") and not obj.get("version_name") and not obj.get("build_number"):
+                    values = obj
+                else:
+                    visible = {key: value or "<unresolved>" for key, value in obj.items()}
+                    raise ValueError(f"{kind} refused: observed values={json.dumps(visible, sort_keys=True)}; "
+                                     f"{CONSEQUENCES[kind]} {exc}") from exc
+            print(transact(kind, values, "consume", standing_scope=standing_scope))
         else:
+            if args.action == "record-standing":
+                kind = STANDING_SCOPES.get(args.scope)
+                if not kind:
+                    raise ValueError("unknown standing scope")
+                print(transact(kind, {}, args.action, args.words, args.source, args.permanent, args.scope))
+                return 0
+            if args.scope == "frogpile-staging-play-internal":
+                raise ValueError("staging Play scope is available only to an inspected workflow dispatch")
             if not args.kind or args.values is None:
                 raise ValueError("--kind and --values are required")
             values = values_for(args.kind, args.values)
-            print(transact(args.kind, values, args.action, args.words, args.source, args.permanent))
+            print(transact(args.kind, values, args.action, args.words, args.source, args.permanent, args.scope))
         return 0
     except (ValueError, PermissionError, OSError, json.JSONDecodeError) as exc:
         print(f"[one-way-gate] {exc}", file=sys.stderr)

@@ -61,7 +61,7 @@ The shared no-mistakes gate refusal for fleet lifecycle entrypoints is summarize
 | `fm-kimi-turnend-hook.sh` | Surgically install or remove Kimi's guarded global crew turn-end hook                |
 | `fm-playbot-lanes.mjs`   | Ensure, verify, serve, and invoke Playbot chat lanes with optional catalog-validated worker model profiles, read-only engine readiness, addon-preserving lane reset/stash, and guarded workspace retirement from a terminal or a Playbot controller chat, with routed Stop-hook wakes for chat callers |
 | `fm-arm-pretool-check.sh` | Stable PreToolUse transport for the watcher-arm command policy (docs/arm-pretool-check.md) |
-| `fm-one-way-gate.py` | Record and consume exact, single-use product-owner grants for four one-way actions |
+| `fm-one-way-gate.py` | Record and consume exact product-owner grants for four one-way actions, including two narrow standing scopes |
 | `fm-one-way-pretool-check.sh` | Block raw one-way shell commands unless an exact grant can be consumed |
 | `fm-arm-command-policy.mjs` | Semantic owner of the watcher-arm PreToolUse policy (docs/arm-pretool-check.md)   |
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |

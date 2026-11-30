@@ -59,6 +59,44 @@ case_gate deletion \
   '{"system":"github-release","target":"org/frogpile/v1.1"}' \
   'gh-axi release delete v1.0 --repo org/frogpile'
 
+# A standing go is deliberately limited to the owner's two established scopes.
+# The workflow name models a future staging-to-Play entrypoint; current FrogPile
+# workflows do not provide one, so their real dispatches stay refused above.
+staging_command='gh-axi workflow run staging-play-internal.yml --repo Lila-Games-Github/frogpile --ref staging -f app=frogpile -f track=internal'
+expect_refusal "$HOOK" --command "$staging_command"
+"$GATE" record-standing --scope frogpile-staging-play-internal \
+  --words 'yes directly to internal track in one go' \
+  --source 'product-owner:2026-11-30:staging-play-internal' \
+  --permanent 'Each internal Play upload permanently records its allocated build number.' >/dev/null
+if "$GATE" record-standing --scope frogpile-staging-play-internal \
+  --words 'another standing go' --source 'product-owner:duplicate' \
+  --permanent 'The store records another build number permanently.' >/dev/null 2>&1; then
+  echo 'a standing scope was recorded twice' >&2
+  exit 1
+fi
+"$HOOK" --command "$staging_command"
+"$HOOK" --command "$staging_command"
+expect_refusal "$HOOK" --command 'gh-axi workflow run staging-play-internal.yml --repo Lila-Games-Github/frogpile --ref main -f app=frogpile -f track=internal'
+expect_refusal "$HOOK" --command 'gh-axi workflow run staging-play-internal.yml --repo Lila-Games-Github/frogpile --ref staging -f app=frogpile -f track=alpha'
+expect_refusal "$HOOK" --command 'gh-axi workflow run production.yml --repo Lila-Games-Github/frogpile --ref staging -f app=frogpile -f track=internal'
+
+"$GATE" record-standing --scope frogpile-landed-workspace \
+  --words 'retire a FrogPile workspace as soon as its work lands on development; You have my OK to retire the landed frogpile workspaces' \
+  --source 'product-owner:standing-rule-and-2026-11-30-reaffirmation' \
+  --permanent 'A landed FrogPile Playbot workspace and its worktrees are removed.' >/dev/null
+landed_values='{"system":"playbot-workspace","target":"frogpile-landed-1"}'
+expect_refusal "$GATE" consume --kind deletion --values "$landed_values"
+"$GATE" consume --kind deletion --values "$landed_values" --scope frogpile-landed-workspace >/dev/null
+"$GATE" consume --kind deletion --values "$landed_values" --scope frogpile-landed-workspace >/dev/null
+expect_refusal "$GATE" consume --kind deletion --values '{"system":"github-release","target":"frogpile-landed-1"}' --scope frogpile-landed-workspace
+python3 - "$TEST_HOME/state/one-way-gate/grants.jsonl" <<'PY'
+import json, sys
+rows = [json.loads(line) for line in open(sys.argv[1])]
+assert len([row for row in rows if row.get("event") == "standing-use"]) == 4
+assert {row["scope"] for row in rows if row.get("event") == "standing"} == {
+    "frogpile-staging-play-internal", "frogpile-landed-workspace"}
+PY
+
 if "$GATE" record --kind deletion \
   --values '{"system":"github-release","target":"org/frogpile/v2.0"}' \
   --words 'Owner go for another deletion' --source 'captain-message:test-exact-deletion' \
@@ -113,4 +151,4 @@ if "$HOOK" --command 'gh-axi release create v2.0 --repo org/frogpile && echo hid
   echo 'compound one-way command was allowed' >&2
   exit 1
 fi
-printf 'ok: four action kinds reject no-go, mismatched go, and reused go; matching go allows once\n'
+printf 'ok: exact grants are single-use; two narrow standing scopes allow repeated matches and refuse other paths\n'
