@@ -365,9 +365,10 @@ def main():
                 else:
                     require("pr_open" not in record["evidence"], "recorded PR is no longer open")
                     output = run(["gh-axi", "pr", "create", "--repo", record["repo"], "--head", record["branch"], "--base", opt.base, "--title", opt.title, "--body-file", opt.body_file], wt)
-                    urls = re.findall(r"^  url: (https://github\.com/\S+)$", output, re.M)
+                    urls = re.findall(r"^  url: (.+)$", output, re.M)
                     require(len(urls) == 1, "forge create response has no unique PR URL; retry to reconcile")
-                    url = urls[0]
+                    url = json.loads(urls[0]) if urls[0].startswith('"') else urls[0]
+                    require(isinstance(url, str), "forge create response has no PR URL string")
                 require(valid_url(record, url), "forge returned unexpected PR URL")
                 live = forge_json(record, f"/repos/{record['repo']}/pulls/{url.rsplit('/', 1)[-1]}", PR_FIELDS)
                 require(live["url"] == url and live["head"] == current and live["base"] == opt.base and live["branch"] == record["branch"] and live["state"] == "open" and live["repo"] == record["repo"] and live["head_repo"] == record["repo"], "PR does not match approved fix/base/head")

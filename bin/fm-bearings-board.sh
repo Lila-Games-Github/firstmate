@@ -293,7 +293,9 @@ command_build() {
   stage_rows=$(FM_STATE_OVERRIDE="${FM_STATE_OVERRIDE:-$FM_HOME/state}" "$SCRIPT_DIR/fm-fix-stage.py" rows) \
     || { rm -f -- "$effective"; fail "cannot read fix stage journals"; }
   staged=$(mktemp "${TMPDIR:-/tmp}/fm-bearings-stages.XXXXXX") || fail "cannot stage fix rows"
-  if ! jq --argjson rows "$stage_rows" '.fix_stages = $rows' "$effective" > "$staged"; then
+  if ! jq --argjson rows "$stage_rows" '
+      if ($rows | length) > 0 then .fix_stages = $rows
+      else del(.fix_stages) end' "$effective" > "$staged"; then
     rm -f -- "$effective" "$staged"
     fail "cannot project fix stage rows"
   fi

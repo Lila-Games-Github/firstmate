@@ -108,7 +108,7 @@ if args[:2] == ["pr", "create"]:
     with (home / "creates").open("a") as stream:
         stream.write("create\n")
     (home / "created").touch()
-    print("created:\n  number: 7\n  url: https://github.com/test/project/pull/7")
+    print('created:\n  number: 7\n  url: "https://github.com/test/project/pull/7"')
 elif args[0] == "api":
     assert "--jq" in args and args[-1].endswith("|tojson|@base64")
     if args[1].endswith("/7"):
@@ -147,6 +147,17 @@ FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" bash -c '
 ' _ "$ROOT" > "$home/outcome.log" 2>&1
 assert_equals merged "$(jq -r .stage "$home/state/fix.stage")" 'confirmed merge publication updates stage'
 assert_grep 'merge landed' "$home/state/.wake-queue" 'confirmed merge still delivers original wake'
+forge_fixture="$home/fakebin/gh-axi"
+home=$(make_case successful-pr)
+start
+capture
+approve
+cp "$forge_fixture" "$home/fakebin/gh-axi"
+export FM_HOME="$home" FM_STATE_OVERRIDE="$home/state"
+FIX_HEAD=$(git -C "$home/wt" rev-parse HEAD)
+created_url=$(PATH="$home/fakebin:$PATH" call pr fix --base main --title fix --body-file "$home/body")
+assert_equals https://github.com/test/project/pull/7 "$created_url" 'successful first creation decodes the actual quoted URL'
+assert_equals pr_open "$(jq -r .stage "$home/state/fix.stage")" 'successful first creation records PR without recovery'
 pass 'partial forge success reconciles without duplicate creation; shared merge owner records receipt'
 
 home=$(make_case merge-drift)
@@ -178,7 +189,7 @@ home=$(make_case busy-stale)
 call start fix --repo test/project --stale-after 1
 sleep 1
 call capture fix capture.html -- sh -c 'touch producing; while [ ! -f release ]; do sleep 0.1; done; printf proof > capture.html' & producer=$!
-for try in $(seq 1 150); do
+for _try in $(seq 1 150); do
   [ ! -f "$home/wt/producing" ] || break
   sleep 0.1
 done
@@ -206,7 +217,7 @@ FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-fix-stage.sh" scan
 assert_equals 1 "$(wc -l < "$home/state/.wake-queue" | tr -d ' ')" 'stale stage queues once across scans'
 FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" FM_POLL=1 FM_HEARTBEAT=999999 \
   "$ROOT/bin/fm-watch.sh" > "$home/watch.log" 2>&1 & watcher=$!
-for try in $(seq 1 150); do
+for _try in $(seq 1 150); do
   if ! kill -0 "$watcher" 2>/dev/null; then break; fi
   sleep 0.1
 done
