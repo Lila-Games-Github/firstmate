@@ -1153,6 +1153,10 @@ Open-question register: $OPEN_QUESTIONS
 Each line above names a register question this work depends on and how it stands; a provisional default holds only within its stated scope.
 "
 fi
+LOCAL_VALIDATION_ENTRY=
+if [ "$LANE" -eq 0 ]; then
+  LOCAL_VALIDATION_ENTRY="Where the checkout uses \`tests/*.test.sh\`, \`$FM_ROOT/bin/fm-local-validation.py\` can run and record these checks from a per-change manifest; its header owns the manifest format."
+fi
 cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
 Execution contract: workspace=$WORKSPACE_KIND$BRANCH_CONTRACT_LINE
@@ -1162,7 +1166,7 @@ For a data-driven or tooling deliverable, the task specification must name the a
 For local validation, select tests mechanically from changed files and named nodes or symbols, and run the docs/PR check before opening a PR.
 For each visible change, compare a rendered frame with its reference against the ticket before review and retain both images and the verdict.
 Smoke changed test or capture tooling through its real entry point before downstream tests depend on it; start phone fixtures from a real saved player state.
-Where the checkout uses \`tests/*.test.sh\`, \`$FM_ROOT/bin/fm-local-validation.py\` can run and record these checks from a per-change manifest; its header owns the manifest format.
+$LOCAL_VALIDATION_ENTRY
 $HEALTH_MARKER
 $OPEN_QUESTIONS_SECTION
 $TEST_SERVICE_GUIDANCE
