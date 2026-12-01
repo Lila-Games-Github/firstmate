@@ -80,10 +80,13 @@ SH
 # exit code.
 run_send() {
   local fb=$1 home=$2 log=$3; shift 3
+  local rc=0
   : > "$log"
   env PATH="$fb:$PATH" \
-    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
-    "$SEND" "$@" 2>/dev/null
+    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 \
+    "$SEND" "$@" 2>/dev/null || rc=$?
+  [ "$rc" -ne 3 ] || rc=0
+  return "$rc"
 }
 
 # setup_home <name> -> echoes a fresh home dir with an empty state/.

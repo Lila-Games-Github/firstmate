@@ -104,7 +104,7 @@ first_settle() {  # <expected> <label> <harness|--explicit> <message> [selector-
     fm_write_meta "$home/state/$meta_id.meta" "window=sess:win" "harness=$harness"
   fi
   : > "$log"
-  env FM_SEND_SETTLE=0 PATH="$fb:$PATH" \
+  env FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 PATH="$fb:$PATH" \
     FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SLEEP_LOG="$log" \
     "$SEND" "$target" "$msg" 2>/dev/null; rc=$?
   expect_code 0 "$rc" "$label: send should succeed"
@@ -126,10 +126,10 @@ rides_inbox() {  # <label> <harness> <message>
   fb=$(make_stubs "$dir"); log="$dir/sleep.log"; home="$dir"
   fm_write_meta "$home/state/popupcase.meta" "window=sess:win" "harness=$harness"
   : > "$log"
-  env FM_SEND_SETTLE=0 PATH="$fb:$PATH" \
+  env FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 PATH="$fb:$PATH" \
     FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SLEEP_LOG="$log" \
     "$SEND" fm-popupcase "$msg" 2>/dev/null; rc=$?
-  expect_code 0 "$rc" "$label: send should succeed"
+  expect_code 3 "$rc" "$label: queued inbox send should be not-confirmed without an acknowledgement"
   grep -qF -- "$msg" "$home/state/popupcase.inbox/001.msg" \
     || fail "$label: the steer should be enqueued in the task inbox"
   first=$(head -1 "$log")

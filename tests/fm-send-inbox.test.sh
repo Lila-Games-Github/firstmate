@@ -6,20 +6,20 @@
 # rings one constant self-describing doorbell line, best-effort. These tests
 # drive the real fm-send executable over a stubbed tmux and pin:
 #   1. The payload is durably recorded and never typed; only the doorbell
-#      crosses the terminal, and the send exits 0 at enqueue.
+#      crosses the terminal. An unacknowledged enqueue returns not-confirmed.
 #   2. Multi-line steers are legal and round-trip byte-exact.
 #   3. A re-send enqueues a NEW sequence and still never retypes a payload,
 #      so the terminal can never truncate, garble, or duplicate a steer.
 #   4. The composer pre-check is advisory: visibly pending text skips the ring
-#      with a notice, and the steer is still durably sent (exit 0).
-#   5. A failed doorbell is still a sent steer (exit 0, record durable): the
+#      with a notice, and the steer remains durably queued.
+#   5. A failed doorbell leaves the record durable but action unconfirmed: the
 #      watcher's re-ring ladder owns delivery from the record on.
 #   6. Carve-outs keep the typed plane: a leading "/" (any harness), a leading
 #      "$" to codex, an explicit backend target, and the --key path.
 #   7. A marked secondmate steer carries its marker + corr token in the record
 #      body, and the pending-reply expectation is marked delivered at enqueue.
-#   8. Pending-reply bookkeeping failure after enqueue never reports a
-#      retryable send failure that could duplicate the durable instruction.
+#   8. Pending-reply bookkeeping failure after enqueue never invites a
+#      retry that could duplicate the durable instruction.
 #   9. An unwritable inbox is a real local failure: nonzero exit, nothing
 #      typed, and a just-created pending-reply expectation is discarded.
 #  10. An empty or whitespace-only text steer is refused before anything is
@@ -109,8 +109,107 @@ run_send() { # <case-dir> <err-file> [env...] -- <fm-send args...>
   : >"$dir/send.log"
   env PATH="$dir/fakebin:$PATH" \
     FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" FM_SEND_LOG="$dir/send.log" \
-    FM_SEND_SETTLE=0 ${envs[@]+"${envs[@]}"} \
+    FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 ${envs[@]+"${envs[@]}"} \
     "$SEND" "$@" >/dev/null 2>"$err"
+}
+
+ack_record() { # <case-dir> [delay] [corrupt]
+  local dir=$1 delay=${2:-0} corrupt=${3:-no} rec i
+  for ((i=0; i<100; i++)); do
+    rec=$(find "$dir/home/state/t1.inbox" -maxdepth 1 -name '*.msg' 2>/dev/null | head -1)
+    [ -z "$rec" ] || break
+    /bin/sleep 0.02
+  done
+  [ -n "$rec" ] || return 1
+  [ "$delay" = 0 ] || /bin/sleep "$delay"
+  if [ "$corrupt" = yes ]; then
+    sed '/^--$/q' "$rec" > "${rec%/*}/handled/${rec##*/}"
+    printf 'wrong body' >> "${rec%/*}/handled/${rec##*/}"
+    rm -f "$rec"
+  else
+    mv "$rec" "${rec%/*}/handled/"
+  fi
+}
+
+test_proof_immediate_delayed_and_invalid() {
+  local dir err rc worker
+  dir=$(setup_case proof-immediate); err="$dir/send.err"
+  ack_record "$dir" 0 & worker=$!
+  run_send "$dir" "$err" FM_SEND_PROOF_WAIT_SECS=2 -- t1 'proof request immediate'; rc=$?
+  wait "$worker" || fail 'immediate acknowledgement worker failed'
+  expect_code 0 "$rc" 'an exact handled move must prove the send'
+  assert_contains "$(cat "$err")" 'acknowledged record' 'the positive receipt must be visible'
+
+  dir=$(setup_case proof-delayed); err="$dir/send.err"
+  ack_record "$dir" 0.4 & worker=$!
+  run_send "$dir" "$err" FM_SEND_PROOF_WAIT_SECS=2 -- t1 'proof request delayed'; rc=$?
+  wait "$worker" || fail 'delayed acknowledgement worker failed'
+  expect_code 0 "$rc" 'a delayed handled move within the budget must prove the send'
+
+  dir=$(setup_case proof-invalid); err="$dir/send.err"
+  ack_record "$dir" 0 yes & worker=$!
+  run_send "$dir" "$err" FM_SEND_PROOF_WAIT_SECS=2 -- t1 'proof request invalid'; rc=$?
+  wait "$worker" || fail 'invalid acknowledgement fixture failed'
+  expect_code 4 "$rc" 'a mismatched handled file must not prove the send'
+  assert_contains "$(cat "$err")" 'invalid acknowledgement' 'invalid receipts need an explicit recovery action'
+  pass 'fm-send proof: immediate and delayed real moves pass; a mismatched receipt is rejected'
+}
+
+test_concurrent_sends_get_distinct_proof() {
+  local dir inbox i worker first second rc1=0 rc2=0 count
+  dir=$(setup_case proof-concurrent)
+  inbox="$dir/home/state/t1.inbox"
+  (
+    for ((i=0; i<100; i++)); do
+      count=$(find "$inbox" -maxdepth 1 -name '*.msg' 2>/dev/null | wc -l | tr -d ' ')
+      [ "$count" -lt 2 ] || break
+      /bin/sleep 0.02
+    done
+    [ "$count" = 2 ] || exit 1
+    mv "$inbox"/*.msg "$inbox/handled/"
+  ) & worker=$!
+  env PATH="$dir/fakebin:$PATH" FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" \
+    FM_SEND_LOG="$dir/send-1.log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=2 \
+    "$SEND" t1 'same body, separate send' >"$dir/out-1" 2>"$dir/err-1" & first=$!
+  env PATH="$dir/fakebin:$PATH" FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" \
+    FM_SEND_LOG="$dir/send-2.log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=2 \
+    "$SEND" t1 'same body, separate send' >"$dir/out-2" 2>"$dir/err-2" & second=$!
+  wait "$first" || rc1=$?
+  wait "$second" || rc2=$?
+  wait "$worker" || fail 'concurrent acknowledgement worker failed'
+  expect_code 0 "$rc1" 'the first concurrent send must see its own acknowledgement'
+  expect_code 0 "$rc2" 'the second concurrent send must see its own acknowledgement'
+  [ "$(find "$inbox/handled" -maxdepth 1 -name '*.msg' | wc -l | tr -d ' ')" = 2 ] \
+    || fail 'concurrent sends collapsed distinct records'
+  pass 'fm-send proof: concurrent identical sends each confirm their own sequenced record'
+}
+
+test_fixed_clock_keeps_proof_wait_bounded() {
+  local dir rc=0
+  dir=$(setup_case proof-fixed-clock)
+  cat > "$dir/fakebin/date" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = '+%s' ]; then printf '1000\n'; else /bin/date "$@"; fi
+SH
+  chmod +x "$dir/fakebin/date"
+  env PATH="$dir/fakebin:$PATH" FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" \
+    FM_SEND_LOG="$dir/send.log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=1 \
+    python3 - "$SEND" <<'PY' >"$dir/out" 2>"$dir/err" || rc=$?
+import subprocess
+import sys
+
+try:
+    sent = subprocess.run([sys.argv[1], "t1", "fixed clock proof request"], timeout=3,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.stdout.buffer.write(sent.stdout)
+sys.stderr.buffer.write(sent.stderr)
+sys.exit(sent.returncode)
+PY
+  expect_code 3 "$rc" 'a fixed clock must still reach the queued proof deadline'
+  assert_contains "$(cat "$dir/err")" 'not-confirmed: steer is queued' 'fixed-clock wait must retain recovery guidance'
+  pass 'fm-send proof: a frozen wall clock cannot extend the bounded wait'
 }
 
 record_body() { # <record>
@@ -123,7 +222,7 @@ test_text_steer_rides_inbox() {
   err="$dir/send.err"
   run_send "$dir" "$err" -- t1 "please rebase onto main"
   rc=$?
-  expect_code 0 "$rc" "an inbox-plane steer should exit 0 at enqueue"
+  expect_code 3 "$rc" "an inbox-plane steer without acknowledgement should be not-confirmed"
   rec="$dir/home/state/t1.inbox/001.msg"
   [ -f "$rec" ] || fail "the steer was not durably recorded at $rec"
   body=$(record_body _ "$rec")
@@ -143,7 +242,7 @@ test_multiline_steer_is_legal() {
   err="$dir/send.err"
   run_send "$dir" "$err" -- t1 $'first line\nsecond line\nthird: with punctuation'
   rc=$?
-  expect_code 0 "$rc" "a multi-line steer should succeed"
+  expect_code 3 "$rc" "an unacknowledged multi-line steer should be not-confirmed"
   body=$(record_body _ "$dir/home/state/t1.inbox/001.msg")
   [ "$body" = $'first line\nsecond line\nthird: with punctuation' ] ||
     fail "the multi-line body did not round-trip:"$'\n'"$body"
@@ -157,8 +256,8 @@ test_resend_enqueues_new_sequence() {
   local dir err doorbells typed
   dir=$(setup_case resend)
   err="$dir/send.err"
-  run_send "$dir" "$err" -- t1 "check the CI result" || fail "first send failed"
-  run_send "$dir" "$err" -- t1 "check the CI result" || fail "second send failed"
+  run_send "$dir" "$err" -- t1 "check the CI result" || [ "$?" -eq 3 ] || fail "first send failed"
+  run_send "$dir" "$err" -- t1 "check the CI result" || [ "$?" -eq 3 ] || fail "second send failed"
   [ -f "$dir/home/state/t1.inbox/001.msg" ] && [ -f "$dir/home/state/t1.inbox/002.msg" ] ||
     fail "a re-send should enqueue a new sequence:"$'\n'"$(ls "$dir/home/state/t1.inbox")"
   doorbells=$(grep -cF 'Firstmate instruction waiting' "$dir/send.log" || true)
@@ -173,17 +272,19 @@ test_resend_enqueues_new_sequence() {
 }
 
 test_idempotent_producer_replay() {
-  local dir err rec
+  local dir err rec rc
   dir=$(setup_case producer-replay)
   err="$dir/send.err"
-  run_send "$dir" "$err" FM_SEND_IDEMPOTENT=1 -- t1 'completion request=abc state=passed' || fail 'initial producer send failed'
+  run_send "$dir" "$err" FM_SEND_IDEMPOTENT=1 -- t1 'completion request=abc state=passed' || [ "$?" -eq 3 ] || fail 'initial producer send failed'
   rec="$dir/home/state/t1.inbox/001.msg"
-  run_send "$dir" "$err" FM_SEND_IDEMPOTENT=1 -- t1 'completion request=abc state=passed' || fail 'producer replay failed'
+  run_send "$dir" "$err" FM_SEND_IDEMPOTENT=1 -- t1 'completion request=abc state=passed' || [ "$?" -eq 3 ] || fail 'producer replay failed'
   [ ! -f "$dir/home/state/t1.inbox/002.msg" ] || fail 'producer replay duplicated pending completion'
   mv "$rec" "$dir/home/state/t1.inbox/handled/"
-  run_send "$dir" "$err" FM_SEND_IDEMPOTENT=1 -- t1 'completion request=abc state=passed' || fail 'handled replay failed'
+  run_send "$dir" "$err" FM_SEND_IDEMPOTENT=1 -- t1 'completion request=abc state=passed'; rc=$?
+  expect_code 0 "$rc" 'a replay of the exact acknowledged record must report proof'
+  [ ! -s "$dir/send.log" ] || fail 'an acknowledged replay rang a redundant doorbell'
   [ ! -f "$dir/home/state/t1.inbox/002.msg" ] || fail 'producer replay duplicated acknowledged completion'
-  run_send "$dir" "$err" FM_SEND_IDEMPOTENT=1 -- t1 'completion request=def state=passed' || fail 'distinct request failed'
+  run_send "$dir" "$err" FM_SEND_IDEMPOTENT=1 -- t1 'completion request=def state=passed' || [ "$?" -eq 3 ] || fail 'distinct request failed'
   [ -f "$dir/home/state/t1.inbox/002.msg" ] || fail 'distinct completion was collapsed'
   pass 'fm-send inbox: persistent producer replay deduplicates pending and acknowledged messages'
 }
@@ -194,7 +295,7 @@ test_pending_composer_skips_ring_advisorily() {
   err="$dir/send.err"
   run_send "$dir" "$err" FM_FAKE_TMUX_COMPOSER=pending -- t1 "steer past a stuck composer"
   rc=$?
-  expect_code 0 "$rc" "a skipped ring is still a sent steer"
+  expect_code 3 "$rc" "a skipped ring leaves action unconfirmed"
   [ -f "$dir/home/state/t1.inbox/001.msg" ] || fail "the steer was not recorded"
   [ ! -s "$dir/send.log" ] || fail "a visibly pending composer should skip the ring:"$'\n'"$(cat "$dir/send.log")"
   assert_contains "$(cat "$err")" "watcher will re-ring" \
@@ -208,7 +309,7 @@ test_failed_ring_is_still_sent() {
   err="$dir/send.err"
   run_send "$dir" "$err" FM_FAKE_TMUX_SEND_FAIL=1 -- t1 "steer into a dead pane"
   rc=$?
-  expect_code 0 "$rc" "a failed doorbell must not fail the send"
+  expect_code 3 "$rc" "a failed doorbell leaves action unconfirmed"
   [ -f "$dir/home/state/t1.inbox/001.msg" ] || fail "the steer was not recorded"
   assert_contains "$(cat "$err")" "watcher will re-ring" \
     "the failed-ring notice should point at the re-ring"
@@ -233,7 +334,7 @@ test_harness_invocations_stay_typed() {
   # The same `$` message to a non-codex harness is plain text: inbox plane.
   dir=$(setup_case dollartext claude)
   err="$dir/send.err"
-  run_send "$dir" "$err" -- t1 '$5/month is cheap' || fail "a claude \$-text send should succeed"
+  run_send "$dir" "$err" -- t1 '$5/month is cheap' || [ "$?" -eq 3 ] || fail "a claude \$-text send should queue"
   [ -f "$dir/home/state/t1.inbox/001.msg" ] || fail "a non-codex \$-message should ride the inbox"
   case "$(cat "$dir/send.log")" in
   *'$5/month'*) fail "a non-codex \$-message payload was typed" ;;
@@ -267,7 +368,7 @@ test_secondmate_marker_and_enqueue_delivery() {
   dir=$(setup_case secondmate)
   err="$dir/send.err"
   fm_write_secondmate_meta "$dir/home/state/domain.meta" "$dir/home" "sess:fm-domain"
-  run_send "$dir" "$err" -- fm-domain "please summarize fleet health" ||
+  run_send "$dir" "$err" -- fm-domain "please summarize fleet health" || [ "$?" -eq 3 ] ||
     fail "a secondmate steer should succeed"
   body=$(record_body _ "$dir/home/state/domain.inbox/001.msg")
   case "$body" in
@@ -313,7 +414,7 @@ SH
   # status that invites a resend (a nonzero would make automated callers
   # enqueue the same instruction again under a new sequence). The degradation
   # surfaces as its own distinct do-not-resend condition instead.
-  expect_code 0 "$rc" "a delivered steer must not report a resend-inviting failure over lost bookkeeping"
+  expect_code 3 "$rc" "a queued steer must report unconfirmed action over lost bookkeeping"
   rec="$dir/home/state/domain.inbox/001.msg"
   [ -f "$rec" ] || fail "bookkeeping failure test did not durably enqueue the steer"
   [ "$(find "$dir/home/state/domain.inbox" -maxdepth 1 -name '*.msg' | wc -l | tr -d ' ')" = 1 ] ||
@@ -427,6 +528,9 @@ test_empty_message_refused() {
   pass "fm-send: an empty or whitespace-only text steer refuses before marking, recording, or typing"
 }
 
+test_proof_immediate_delayed_and_invalid
+test_concurrent_sends_get_distinct_proof
+test_fixed_clock_keeps_proof_wait_bounded
 test_text_steer_rides_inbox
 test_multiline_steer_is_legal
 test_resend_enqueues_new_sequence

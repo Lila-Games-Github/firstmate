@@ -68,6 +68,7 @@
 # Tunables (env):
 #   FM_TASK_INBOX_GRACE_SECS   default 90; delivery-attempt grace and spacing
 #   FM_TASK_INBOX_RING_MAX     default 3; delivery attempts before escalation
+#   FM_SEND_PROOF_WAIT_SECS    0-3 whole seconds, default 2; acknowledgement wait
 
 _FM_TASK_INBOX_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Both dependencies are canonical lint roots in their own right. Keep them as
@@ -82,6 +83,65 @@ FM_TASK_INBOX_SCHEMA='fm-task-inbox.v1'
 FM_TASK_INBOX_GRACE_DEFAULT=90
 FM_TASK_INBOX_RING_MAX_DEFAULT=3
 FM_TASK_INBOX_LOCK_WAIT_DEFAULT=5
+FM_TASK_INBOX_PROOF_WAIT_DEFAULT=2
+# Read by the sender and remote control scripts that source this library.
+# shellcheck disable=SC2034
+FM_TASK_INBOX_PROOF_ACK='fm-send-proof:v1:acknowledged'
+# shellcheck disable=SC2034
+FM_TASK_INBOX_PROOF_QUEUED='fm-send-proof:v1:queued'
+# shellcheck disable=SC2034
+FM_TASK_INBOX_PROOF_INVALID='fm-send-proof:v1:invalid'
+
+# Wait briefly for the worker's acknowledgement of this exact record.
+# Return 0 for a matching handled record, 1 for no proof by the deadline, or
+# 2 for a malformed or mismatched receipt. A receipt is never inferred from a
+# successful doorbell or a record merely present in the inbox.
+fm_task_inbox_wait_proof() {  # <record-path> <exact-body> [delivery-mode]
+  local rec=$1 body=$2 mode=${3:-} handled polls tmp have rc=1
+  local wait=${FM_SEND_PROOF_WAIT_SECS:-$FM_TASK_INBOX_PROOF_WAIT_DEFAULT}
+  case "$wait" in 0|1|2|3) ;; *) wait=$FM_TASK_INBOX_PROOF_WAIT_DEFAULT ;; esac
+  case "$rec" in
+    */handled/*.msg) handled=$rec; rec="${rec%/handled/*}/${rec##*/}" ;;
+    *) handled="${rec%/*}/handled/${rec##*/}" ;;
+  esac
+  tmp=$(mktemp "${rec%/*}/.proof.XXXXXX") || return 2
+  printf '%s' "$body" > "$tmp" || { rm -f "$tmp"; return 2; }
+  have=$(mktemp "${rec%/*}/.proof.XXXXXX") || { rm -f "$tmp"; return 2; }
+  # Count bounded sleeps instead of trusting wall time: some callers run with
+  # a fixed date fixture, and a clock can move backwards during a send.
+  polls=$((wait * 10))
+  while :; do
+    if [ -e "$handled" ] || [ -L "$handled" ]; then
+      if [ -f "$handled" ] && [ ! -L "$handled" ] &&
+        [ ! -e "$rec" ] && [ ! -L "$rec" ] &&
+        fm_task_inbox_receipt_header_valid "$handled" "$mode" &&
+        fm_task_inbox_body "$handled" > "$have" 2>/dev/null &&
+        cmp -s "$tmp" "$have"; then
+        rc=0
+      else
+        rc=2
+      fi
+      break
+    fi
+    [ "$polls" -gt 0 ] || break
+    polls=$((polls - 1))
+    /bin/sleep 0.1
+  done
+  rm -f "$tmp" "$have"
+  return "$rc"
+}
+
+fm_task_inbox_receipt_header_valid() { # <handled-record> [delivery-mode]
+  local rec=$1 mode=${2:-} third
+  [ "$(sed -n '1p' "$rec" 2>/dev/null)" = "schema=$FM_TASK_INBOX_SCHEMA" ] || return 1
+  sed -n '2p' "$rec" 2>/dev/null | grep -Eq '^at=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$' || return 1
+  third=$(sed -n '3p' "$rec" 2>/dev/null) || return 1
+  if [ "$mode" = fire-and-forget ]; then
+    [ "$third" = delivery=fire-and-forget ] && [ "$(sed -n '4p' "$rec" 2>/dev/null)" = -- ]
+  else
+    [ "$third" = -- ]
+  fi
+}
 
 fm_task_inbox_grace_secs() {
   local g=${FM_TASK_INBOX_GRACE_SECS:-$FM_TASK_INBOX_GRACE_DEFAULT}

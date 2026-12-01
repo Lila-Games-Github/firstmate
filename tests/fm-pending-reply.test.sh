@@ -109,7 +109,7 @@ run_send() {
   local fb=$1 home=$2 log=$3; shift 3
   : > "$log"
   env PATH="$fb:$PATH" \
-    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
+    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 \
     FM_PENDING_REPLY_GRACE_SECS=0 \
     "$SEND" "$@" 2>/dev/null
 }
@@ -848,7 +848,7 @@ test_unmarked_captain_input_creates_no_expectation() {
     "window=sess:fm-build" "worktree=$home/wt" "project=$home/p" \
     "harness=echo" "kind=ship" "mode=no-mistakes" "yolo=off"
   run_send "$fb" "$home" "$log" "build" "captain says hello"; rc=$?
-  expect_code 0 "$rc" "unmarked crewmate send should succeed"
+  expect_code 3 "$rc" "unmarked crewmate send should be queued without an acknowledgement"
   [ "$(latest_record_body "$home" build)" = "captain says hello" ] \
     || fail "crewmate steer should be recorded unmarked"$'\n'"$(latest_record_body "$home" build | od -An -c)"
   pending_count=$(find "$home/state/pending-replies" -type f 2>/dev/null | wc -l | tr -d ' ')
@@ -863,7 +863,7 @@ test_fm_send_marked_secondmate_creates_pending_and_embeds_corr() {
   home=$(setup_parent send-pending)
   fm_write_secondmate_meta "$home/state/hibit.meta" "$home/sm" "sess:fm-hibit"
   run_send "$fb" "$home" "$log" "hibit" "audit the build"; rc=$?
-  expect_code 0 "$rc" "secondmate send should succeed"
+  expect_code 3 "$rc" "secondmate send should be queued without an acknowledgement"
   got=$(latest_record_body "$home" hibit)
   case "$got" in
     "$FM_FROMFIRST_MARK"corr=*) : ;;
@@ -1094,7 +1094,7 @@ test_correlations_reuse_only_for_matching_open_task() {
   state="$home/state"
   fm_write_secondmate_meta "$state/domain.meta" "$home/domain" "sess:fm-domain"
   fm_write_secondmate_meta "$state/other.meta" "$home/other" "sess:fm-other"
-  run_send "$fb" "$home" "$log" domain "first request" || fail "first marked send failed"
+  run_send "$fb" "$home" "$log" domain "first request" || [ "$?" -eq 3 ] || fail "first marked send failed"
   got=$(latest_record_body "$home" domain)
   corr1=$(fm_pending_reply_extract_corr "$got")
   export FM_PENDING_REPLY_EXISTING_CORR=$corr1
@@ -1106,7 +1106,7 @@ test_correlations_reuse_only_for_matching_open_task() {
     fail "a refused cross-task correlation must not enqueue a steer"
   fi
   run_send "$fb" "$home" "$log" other "forwarded request" \
-    || fail "fresh cross-task send failed"
+    || [ "$?" -eq 3 ] || fail "fresh cross-task send failed"
   corr2=$(fm_pending_reply_extract_corr "$(latest_record_body "$home" other)")
   [ -n "$corr2" ] && [ "$corr2" != "$corr1" ] \
     || fail "cross-task send must receive a new correlation"
@@ -1116,7 +1116,7 @@ test_correlations_reuse_only_for_matching_open_task() {
   printf 'done [corr=%s]: complete\n' "$corr1" > "$state/domain.status"
   fm_pending_reply_try_resolve "$state" "$corr1" || fail "first expectation should resolve"
   run_send "$fb" "$home" "$log" domain "${FM_FROMFIRST_MARK}corr=${corr1} follow-up" \
-    || fail "resolved-correlation follow-up failed"
+    || [ "$?" -eq 3 ] || fail "resolved-correlation follow-up failed"
   corr3=$(fm_pending_reply_extract_corr "$(latest_record_body "$home" domain)")
   [ -n "$corr3" ] && [ "$corr3" != "$corr1" ] \
     || fail "resolved correlation must not guard a new send"

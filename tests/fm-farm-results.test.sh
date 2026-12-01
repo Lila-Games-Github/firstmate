@@ -92,14 +92,16 @@ run_sweep() { # <case-dir> [env...]
   shift
   env PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
     FM_TEST_SERVICE_STATE="$dir/farm-state" FAKE_FARM_JSON="$dir/farm.json" \
-    FM_PLAYBOT_LANES_TOOL="$FAKE_TOOL" FAKE_LANES_LOG="$dir/lanes.log" FM_SEND_SETTLE=0 \
+    FM_PLAYBOT_LANES_TOOL="$FAKE_TOOL" FAKE_LANES_LOG="$dir/lanes.log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 \
     "$@" python3 "$SWEEP" sweep --force >"$dir/out" 2>"$dir/err"
 }
 
 hook_send() { # <case-dir> <task> <text>: the farm hook's own fm-send call
-  env PATH="$1/fakebin:$PATH" FM_HOME="$1/home" FM_STATE_OVERRIDE="$1/home/state" FM_SEND_SETTLE=0 \
+  local rc=0
+  env PATH="$1/fakebin:$PATH" FM_HOME="$1/home" FM_STATE_OVERRIDE="$1/home/state" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 \
     FM_SEND_IDEMPOTENT=1 FM_PLAYBOT_LANES_TOOL="$FAKE_TOOL" FAKE_LANES_LOG="$1/lanes.log" \
-    "$SEND" "$2" "$3" >/dev/null 2>&1
+    "$SEND" "$2" "$3" >/dev/null 2>&1 || rc=$?
+  [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ]
 }
 
 records() { # <case-dir> <task>: count of inbox records, pending and handled

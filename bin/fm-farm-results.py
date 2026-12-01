@@ -333,7 +333,10 @@ def locked_sweep(home, state, force, report):
                 sent = subprocess.run([send, task, completion_message(row, farm_state)], env=env,
                                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
                                       text=True, timeout=60, check=False)
-                reason = (sent.stderr.strip().splitlines() or [f"fm-send exited {sent.returncode}"])[-1] if sent.returncode else ""
+                if sent.returncode == 3 and task_holds(state, task, rid):
+                    reason = ""
+                else:
+                    reason = (sent.stderr.strip().splitlines() or [f"fm-send exited {sent.returncode}"])[-1] if sent.returncode else ""
         except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
             reason = str(exc) or type(exc).__name__
         if not reason:
