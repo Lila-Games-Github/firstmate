@@ -41,6 +41,7 @@ case "${0##*/}" in
   fm-public-followup.test.sh) key=public-followup; count=1 ;;
   fm-watch-triage.test.sh) key=watch-churn; count=1 ;;
   fm-learning-candidate.test.sh) key=learning; count=1 ;;
+  fm-rule-guard.test.sh) key=rule-reminder; count=1 ;;
   fm-landing-queue.test.sh)
     if [ "${FM_LANDING_QUEUE_TEST_ONLY:-}" = spec ]; then
       key=landing-spec; count=20
@@ -87,6 +88,7 @@ SH
     fm-public-followup.test.sh \
     fm-watch-triage.test.sh \
     fm-learning-candidate.test.sh \
+    fm-rule-guard.test.sh \
     fm-landing-queue.test.sh \
     fm-worker-timing.test.sh \
     fm-teardown.test.sh \
@@ -117,6 +119,7 @@ run_fixture() {
     FM_STOCK_BASH_PUBLIC_FOLLOWUP_TIMEOUT=1 \
     FM_STOCK_BASH_WATCH_CHURN_TIMEOUT=1 \
     FM_STOCK_BASH_LEARNING_TIMEOUT=1 \
+    FM_STOCK_BASH_RULE_REMINDER_TIMEOUT=1 \
     FM_STOCK_BASH_LANDING_TIMEOUT=1 \
     FM_STOCK_BASH_LANDING_SPEC_TIMEOUT=1 \
     FM_STOCK_BASH_WORKER_TIMING_TIMEOUT=1 \
@@ -159,7 +162,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 21 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 22 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
