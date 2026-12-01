@@ -171,6 +171,10 @@ def deliver_locked(binding, owner, rid, message):
         receipt.update(state="retry", error=str(exc))
         atomic_json(path, receipt)
         raise RuntimeError(str(exc)) from exc
+    if sent.returncode == 3 and holds(state, task, rid):
+        receipt.update(state="queued", note="inbox record exists; worker acknowledgement not confirmed")
+        atomic_json(path, receipt)
+        return receipt
     if sent.returncode:
         receipt.update(state="retry", error=sent.stderr.strip())
         atomic_json(path, receipt)

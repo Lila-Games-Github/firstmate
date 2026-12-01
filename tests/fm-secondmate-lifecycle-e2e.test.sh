@@ -143,7 +143,7 @@ phase_send() {
 other-session:fm-design" \
     FM_FAKE_TMUX_LOG="$LOG" FM_FAKE_TMUX_CAPTURE="$PANE" \
     "$ROOT/bin/fm-send.sh" fm-design 'route this work' >/dev/null 2>&1 \
-    || fail "fm-send failed for a bare firstmate window with home metadata"
+    || [ "$?" -eq 3 ] || fail "fm-send failed for a bare firstmate window with home metadata"
   # design is a kind=secondmate target, so the durable inbox record carries the
   # from-firstmate marker and original payload. The terminal receives only the
   # constant doorbell, routed through this home's authoritative meta window.

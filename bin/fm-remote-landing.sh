@@ -163,7 +163,7 @@ else
     [ "$LANDING" != "$TARGET_BRANCH" ] || die 'target transport ref equals landing branch'
     git -C "$WT" push origin "$TARGET:refs/heads/$TARGET_BRANCH" || die 'target publication failed; retry conflict handoff'
     "$SCRIPT_DIR/fm-send.sh" "$SECONDMATE" \
-      "Remote landing conflict: steer worker $REMOTE_TASK to fetch origin refs/heads/$TARGET_BRANCH, verify target $TARGET, resolve ${REMOTE_BRANCH_DESC} onto that target, then push only its task branch and report its new full head SHA. Workstation task=$ID; landing=$LANDING."
+      "Remote landing conflict: steer worker $REMOTE_TASK to fetch origin refs/heads/$TARGET_BRANCH, verify target $TARGET, resolve ${REMOTE_BRANCH_DESC} onto that target, then push only its task branch and report its new full head SHA. Workstation task=$ID; landing=$LANDING." || [ "$?" -eq 3 ] || die 'conflict handoff steer could not be queued'
     echo "conflict: remote_task=$REMOTE_TASK target=$TARGET ref=$TARGET_BRANCH" >&2
     exit 3
   fi

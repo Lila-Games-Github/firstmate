@@ -99,7 +99,7 @@ test_exact_lane_id_send_still_works() {
 
   PATH="$fb:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_TMUX_LOG="$log" FM_SEND_SETTLE=0 \
     "$SEND" mpf-lane-m8 "lost dispatch" >/dev/null 2>"$err"; rc=$?
-  expect_code 0 "$rc" "exact task id send should succeed when metadata exists"
+  expect_code 3 "$rc" "exact task id send should queue when metadata exists but no acknowledgement arrives"
   got=$(cat "$log")
   assert_contains "$got" "target=sess:fm-mpf-lane-m8 literal=1 arg=: Firstmate instruction waiting" \
     "exact id should ring the doorbell at the meta target"
@@ -192,7 +192,7 @@ test_healthy_fm_id_send_still_works() {
 
   PATH="$fb:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" FM_TMUX_LOG="$log" FM_SEND_SETTLE=0 \
     "$SEND" fm-lane-ok "hello captain" >/dev/null 2>"$err"; rc=$?
-  expect_code 0 "$rc" "healthy fm-id send should succeed"
+  expect_code 3 "$rc" "healthy fm-id send should queue until its acknowledgement arrives"
   got=$(cat "$log")
   assert_contains "$got" "target=sess:fm-lane-ok literal=1 arg=: Firstmate instruction waiting" \
     "healthy send should ring the doorbell at the meta target"

@@ -68,7 +68,7 @@ producer_send() { # <case-dir> [env...] -- <task> <text>  (the completion hook's
   while [ "$1" != "--" ]; do envs+=("$1"); shift; done
   shift
   env PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
-    FM_PLAYBOT_LANES_TOOL="$FAKE_TOOL" FAKE_LANES_LOG="$dir/lanes.log" FM_SEND_SETTLE=0 \
+    FM_PLAYBOT_LANES_TOOL="$FAKE_TOOL" FAKE_LANES_LOG="$dir/lanes.log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 \
     FM_SEND_IDEMPOTENT=1 ${envs[@]+"${envs[@]}"} "$SEND" "$@" >"$dir/out" 2>"$dir/err"
 }
 
@@ -98,7 +98,7 @@ test_shell_task_unchanged() {
   dir=$(setup_case shell)
   producer_send "$dir" -- t1 "$COMPLETION"
   rc=$?
-  expect_code 0 "$rc" "a shell task completion should exit 0: $(cat "$dir/err")"
+  expect_code 3 "$rc" "a shell task completion should be queued without acknowledgement: $(cat "$dir/err")"
   [ -f "$dir/home/state/t1.inbox/001.msg" ] || fail "a shell task completion should land in its steering inbox"
   [ "$(calls "$dir")" = 0 ] || fail "a shell task completion must never reach the lane tool"
   pass "fm-lane-send: a shell task's completion still rides its steering inbox"

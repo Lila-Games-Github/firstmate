@@ -468,7 +468,11 @@ case "${rargs[1]:-}" in
       corr=$(printf '%s' "${rargs[3]:-}" | grep -oE 'corr=[0-9a-f]{16}' | head -1)
       [ -z "$corr" ] || printf 'done [%s]: open records written down\n' "$corr" \
         >> "$FM_FAKE_ANSWER_STATUS"
+      printf 'fm-send-proof:v1:acknowledged\n'
+      exit 0
     fi
+    printf 'fm-send-proof:v1:queued\n'
+    exit 3
     ;;
   relaunch)
     case "${FM_FAKE_SSH_MODE:-ok}" in

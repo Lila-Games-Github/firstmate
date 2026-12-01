@@ -102,7 +102,11 @@ command_name=$(perl -MMIME::Base64=decode_base64 -e '$d=decode_base64($ARGV[0]);
 case "${FM_FAKE_SSH_MODE:-normal}:$command_name" in
   *:fm-remote-secondmate-control.sh)
     printf '%s\n' "$command_name" >> "$FM_FAKE_REMOTE_WAKE_LOG"
-    [ "${FM_FAKE_REMOTE_WAKE_RC:-0}" -eq 0 ] || printf 'remote receiver wake failed\n' >&2
+    if [ "${FM_FAKE_REMOTE_WAKE_RC:-0}" -eq 0 ]; then
+      printf 'fm-send-proof:v1:queued\n'
+      exit 3
+    fi
+    printf 'remote receiver wake failed\n' >&2
     exit "${FM_FAKE_REMOTE_WAKE_RC:-0}"
     ;;
   unreachable:*) exit 255 ;;

@@ -1246,14 +1246,21 @@ save
 fm_lock_release "$FM_WAKE_QUEUE_LOCK"
 WAKE_HELD=0
 
+landing_send_owner() { # <owner> <message>
+  local send_rc=0
+  send_error=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 \
+    "$SCRIPT_DIR/fm-send.sh" "$1" "$2" 2>&1 >/dev/null) || send_rc=$?
+  [ "$send_rc" -eq 0 ] || [ "$send_rc" -eq 3 ]
+}
+
 for ((i=0; i<count; i++)); do
   marker="$DIR/requeue-${ids[i]}"
   [ ! -L "$marker" ] || die "requeue marker is a symlink: $marker"
   [ -f "$marker" ] || continue
   [ -f "$STATE/${owners[i]}.meta" ] || continue
   requeue_message_reason=$(cat -- "$marker")
-  if ! send_error=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 "$SCRIPT_DIR/fm-send.sh" "${owners[i]}" \
-    "Landing queue: task=${ids[i]} moved to back because $requeue_message_reason. Fix your branch while waiting; run landing_queue status when you reach front, then rebase and retest." 2>&1 >/dev/null); then
+  if ! landing_send_owner "${owners[i]}" \
+    "Landing queue: task=${ids[i]} moved to back because $requeue_message_reason. Fix your branch while waiting; run landing_queue status when you reach front, then rebase and retest."; then
     printf 'warning: could not steer %s after requeue; the next queue invocation retries: %s\n' "${ids[i]}" "$send_error" >&2
     continue
   fi
@@ -1272,8 +1279,8 @@ for ((i=0; i<count; i++)); do
   if [ "$SPEC_DEPTH" -gt 0 ]; then
     stepped_next='It is not failed and keeps its admission evidence; the queue will rebuild its candidate checks in the new order.'
   fi
-  if ! send_error=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 "$SCRIPT_DIR/fm-send.sh" "${owners[i]}" \
-    "Landing queue: task=${ids[i]} stepped back from the front to place 2$stepped_because. $stepped_next Run landing_queue status and continue from that status." 2>&1 >/dev/null); then
+  if ! landing_send_owner "${owners[i]}" \
+    "Landing queue: task=${ids[i]} stepped back from the front to place 2$stepped_because. $stepped_next Run landing_queue status and continue from that status."; then
     printf 'warning: could not steer %s after its step-back; the next queue invocation retries: %s\n' "${ids[i]}" "$send_error" >&2
     continue
   fi
@@ -1286,8 +1293,8 @@ for ((i=0; i<count; i++)); do
   [ -f "$marker" ] || continue
   [ -f "$STATE/${owners[i]}.meta" ] || continue
   notice_reason=$(cat -- "$marker")
-  if ! send_error=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 "$SCRIPT_DIR/fm-send.sh" "${owners[i]}" \
-    "Landing queue: task=${ids[i]} keeps the front because $notice_reason. Run landing_queue status: it now requires a full rerun on this head; fix your branch first if needed." 2>&1 >/dev/null); then
+  if ! landing_send_owner "${owners[i]}" \
+    "Landing queue: task=${ids[i]} keeps the front because $notice_reason. Run landing_queue status: it now requires a full rerun on this head; fix your branch first if needed."; then
     printf 'warning: could not steer %s after its front check failed; the next queue invocation retries: %s\n' "${ids[i]}" "$send_error" >&2
     continue
   fi
@@ -1313,8 +1320,8 @@ for ((i=0; i<count; i++)); do
   esac
   if [ "$steer" -eq 1 ]; then
     [ -f "$STATE/${owners[i]}.meta" ] || continue
-    if ! send_error=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 "$SCRIPT_DIR/fm-send.sh" "${owners[i]}" \
-      "Landing queue: task=${ids[i]} status=$current (was $parked) place=${places[i]} queue=$KEY landing=$LANDING tip=$TIP head=${heads[i]} reason=${reasons[i]}. Run landing_queue status and continue from that status." 2>&1 >/dev/null); then
+    if ! landing_send_owner "${owners[i]}" \
+      "Landing queue: task=${ids[i]} status=$current (was $parked) place=${places[i]} queue=$KEY landing=$LANDING tip=$TIP head=${heads[i]} reason=${reasons[i]}. Run landing_queue status and continue from that status."; then
       printf 'warning: could not steer %s from %s to %s; the next queue invocation retries: %s\n' "${ids[i]}" "$parked" "$current" "$send_error" >&2
       continue
     fi

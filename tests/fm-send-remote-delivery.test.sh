@@ -9,9 +9,9 @@
 # EXECUTES the real host-local leg against a seeded remote-home fixture (the
 # FM_SSH_BIN seam tests/fm-on.test.sh proves preserves exit status), and pin:
 #   1. A remote text steer lands as a durable record in the remote home's
-#      steering inbox, marker and corr token in the body, exits 0, and marks
-#      the pending-reply expectation delivered at enqueue; a failed doorbell
-#      never fails the send.
+#      steering inbox, marker and corr token in the body, and marks
+#      the pending-reply expectation delivered at enqueue. A failed doorbell
+#      leaves action not-confirmed while the record stays durable.
 #   2. Re-running the identical leg is idempotent: an ambiguous transport
 #      (executed remotely, then ssh exit 255) makes fm-send retry the same
 #      leg once, and the remote inbox holds exactly ONE record afterwards.
@@ -118,6 +118,10 @@ if [ "${FM_FAKE_SSH_RC:-0}" -ne 0 ]; then
   [ -z "${FM_FAKE_SSH_STDERR:-}" ] || printf '%s\n' "$FM_FAKE_SSH_STDERR" >&2
   exit "${FM_FAKE_SSH_RC}"
 fi
+if [ "${FM_FAKE_SSH_FAKE_SUCCESS:-0}" = 1 ]; then
+  printf 'unrelated output\n'
+  exit 0
+fi
 while [ "$#" -gt 0 ]; do
   case "$1" in -o) shift 2 ;; --) shift; break ;; *) exit 90 ;; esac
 done
@@ -211,10 +215,92 @@ send_env() {  # <fakebin> <parent-home> <ssh-log> [extra env...] -- <cmd...>
   local fb=$1 home=$2 ssh_log=$3
   shift 3
   env PATH="$fb:$PATH" \
-    FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_SETTLE=0 \
+    FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 \
     FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" \
     FM_SSH_COUNT="$ssh_log.count" FM_REMOTE_CODE_ROOT="$ROOT" \
     "$@"
+}
+
+ack_remote_record() { # <remote-home> [corrupt]
+  local home=$1 corrupt=${2:-no} rec i
+  for ((i=0; i<100; i++)); do
+    rec=$(find "$home/state/parent-route/rsm.inbox" -maxdepth 1 -name '*.msg' 2>/dev/null | head -1)
+    [ -z "$rec" ] || break
+    /bin/sleep 0.02
+  done
+  [ -n "$rec" ] || return 1
+  if [ "$corrupt" = yes ]; then
+    sed '/^--$/q' "$rec" > "${rec%/*}/handled/${rec##*/}"
+    printf 'wrong body' >> "${rec%/*}/handled/${rec##*/}"
+    rm -f "$rec"
+  else
+    mv "$rec" "${rec%/*}/handled/"
+  fi
+}
+
+test_remote_proof_and_invalid_receipt() {
+  local dir fb ssh_log home rhome rc worker
+  dir="$TMP_ROOT/remote-proof"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
+  rhome=$(setup_remote_secondmate_home remote-proof)
+  home=$(setup_remote_parent_home remote-proof "$rhome")
+  ack_remote_record "$rhome" & worker=$!
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" FM_SEND_PROOF_WAIT_SECS=2 \
+    "$SEND" rsm 'acknowledge this remote steer' >"$dir/out" 2>"$dir/err" || rc=$?
+  wait "$worker" || fail 'remote acknowledgement worker failed'
+  expect_code 0 "$rc" 'the real remote handled move must prove delivery'
+
+  dir="$TMP_ROOT/remote-invalid-proof"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
+  rhome=$(setup_remote_secondmate_home remote-invalid-proof)
+  home=$(setup_remote_parent_home remote-invalid-proof "$rhome")
+  ack_remote_record "$rhome" yes & worker=$!
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" FM_SEND_PROOF_WAIT_SECS=2 \
+    "$SEND" rsm 'reject this invalid receipt' >"$dir/out" 2>"$dir/err" || rc=$?
+  wait "$worker" || fail 'remote invalid receipt fixture failed'
+  expect_code 4 "$rc" 'a mismatched remote handled file must not prove delivery'
+  assert_contains "$(cat "$dir/err")" 'invalid acknowledgement' 'remote invalid receipt needs recovery guidance'
+  pass 'fm-send remote proof: a real handled move passes and a mismatched receipt fails'
+}
+
+test_remote_zero_exit_without_receipt_is_rejected() {
+  local dir fb ssh_log home rhome rc
+  dir="$TMP_ROOT/remote-no-receipt"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
+  rhome=$(setup_remote_secondmate_home remote-no-receipt)
+  home=$(setup_remote_parent_home remote-no-receipt "$rhome")
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_FAKE_SUCCESS=1 \
+    "$SEND" rsm 'must reject missing receipt' >"$dir/out" 2>"$dir/err" || rc=$?
+  [ "$rc" -ne 0 ] || fail 'a zero transport exit without a proof receipt claimed delivery'
+  assert_contains "$(cat "$dir/err")" 'without a valid proof receipt' \
+    'missing remote proof must name the exact ambiguity'
+  [ -z "$(remote_inbox_records "$rhome")" ] || fail 'fake transport wrote a remote record'
+  pass 'fm-send remote proof: zero transport exit without the required receipt is rejected'
+}
+
+test_remote_acknowledged_replay_is_proven_without_duplicate() {
+  local dir fb ssh_log home rhome rc rec
+  dir="$TMP_ROOT/remote-ack-replay"; mkdir -p "$dir"
+  fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
+  rhome=$(setup_remote_secondmate_home remote-ack-replay)
+  home=$(setup_remote_parent_home remote-ack-replay "$rhome")
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" "$SEND" rsm --fire-and-forget 0123456789abcdef \
+    'exact replay after handling' >"$dir/first.out" 2>"$dir/first.err" || rc=$?
+  expect_code 3 "$rc" 'the initial unacknowledged remote steer must be queued'
+  rec=$(remote_inbox_records "$rhome" | head -1)
+  [ -n "$rec" ] || fail 'initial remote record was missing'
+  mv "$rec" "${rec%/*}/handled/" || fail 'could not acknowledge the remote record'
+  rc=0
+  send_env "$fb" "$home" "$ssh_log" "$SEND" rsm --fire-and-forget 0123456789abcdef \
+    'exact replay after handling' >"$dir/retry.out" 2>"$dir/retry.err" || rc=$?
+  expect_code 0 "$rc" 'the exact acknowledged remote record must prove the retry'
+  [ "$(find "$rhome/state/parent-route/rsm.inbox" -name '*.msg' | wc -l | tr -d ' ')" = 1 ] \
+    || fail 'the acknowledged remote replay created a duplicate record'
+  pass 'fm-send remote proof: acknowledged replay returns proof on the one existing record'
 }
 
 test_remote_steer_lands_in_remote_inbox() {
@@ -228,7 +314,7 @@ test_remote_steer_lands_in_remote_inbox() {
   send_env "$fb" "$home" "$ssh_log" \
     "$SEND" rsm "please rename the metric" >"$dir/out" 2>"$dir/err" || rc=$?
   err=$(cat "$dir/err")
-  expect_code 0 "$rc" "a durably recorded remote steer must exit 0: $err"
+  expect_code 3 "$rc" "an unacknowledged remote steer must be not-confirmed: $err"
   assert_grep 'fm-remote-entrypoint.sh' "$ssh_log" "the steer should cross the remote transport"
   recs=$(remote_inbox_records "$rhome")
   [ -n "$recs" ] || fail "the steer must land as a record in the remote steering inbox"
@@ -335,7 +421,7 @@ test_remote_rerun_is_idempotent() {
       FM_SSH_COUNT="$ssh_log.count" FM_REMOTE_CODE_ROOT="$ROOT" \
       bash -c "$resend_cmd"
   ) >"$dir/resend.out" 2>"$dir/resend.err" || rc=$?
-  expect_code 0 "$rc" "the printed correlation-reusing resend must succeed without an inherited FM_HOME"
+  expect_code 3 "$rc" "the printed correlation-reusing resend must deduplicate without an inherited FM_HOME"
   count=$(find "$rhome/state/parent-route/rsm.inbox" -name '*.msg' | wc -l | tr -d ' ')
   [ "$count" = 1 ] || fail "the correlation-reusing resend must leave exactly one remote record, found $count"
   rec=$(find "$rhome/state/parent-route/rsm.inbox" -name '*.msg' | head -1)
@@ -395,7 +481,7 @@ test_remote_fire_and_forget_never_arms_reply_recovery() {
   send_env "$fb" "$home" "$ssh_log" \
     "$SEND" rsm --fire-and-forget "$delivery" "reconcile your own books" \
     >"$dir/retry.out" 2>"$dir/retry.err" \
-    || fail "the fire-and-forget retry failed"
+    || [ "$?" -eq 3 ] || fail "the fire-and-forget retry failed"
   count=$(find "$rhome/state/parent-route/rsm.inbox" -name '*.msg' | wc -l | tr -d ' ')
   [ "$count" = 1 ] || fail "the same fire-and-forget delivery id created a duplicate remote record"
   grep -F "delivery=$delivery" "$(remote_inbox_records "$rhome" | head -1)" >/dev/null \
@@ -486,7 +572,7 @@ test_remote_expected_host_revalidates_final_route() {
     FM_SEND_EXPECTED_SPAWN_GEN="" FM_SEND_EXPECTED_REMOTE_HOST=remote-mac \
     "$SEND" rsm --fire-and-forget 1111111111111111 "matching expected host" \
     >"$dir/match.out" 2>"$dir/match.err" || rc=$?
-  expect_code 0 "$rc" "a matching expected remote host must allow delivery"
+  expect_code 3 "$rc" "a matching expected remote host must allow enqueue"
   count=$(remote_inbox_records "$rhome" | grep -c . || true)
   [ "$count" = 1 ] || fail "a matching expected remote host did not deliver exactly once"
 
@@ -515,7 +601,7 @@ test_remote_resolve_key_closes_at_enqueue() {
   rc=0
   send_env "$fb" "$home" "$ssh_log" \
     "$SEND" rsm --resolve-key upgrade-window "the weekend, freeze Friday" >/dev/null 2>&1 || rc=$?
-  expect_code 0 "$rc" "a durably recorded remote answer must exit 0"
+  expect_code 3 "$rc" "an unacknowledged remote answer must be not-confirmed"
   grep -F 'resolved [key=upgrade-window]: answered: the weekend, freeze Friday' "$home/state/rsm.status" >/dev/null \
     || fail "a recorded remote answer must close the decision at enqueue: $(cat "$home/state/rsm.status")"
   out=$(drain_out "$home")
@@ -537,7 +623,7 @@ test_remote_slash_rides_inbox() {
   rc=0
   send_env "$fb" "$home" "$ssh_log" \
     "$SEND" rsm "/audit the ledger" >/dev/null 2>"$dir/err" || rc=$?
-  expect_code 0 "$rc" "a remote harness-native steer must ride the inbox and exit 0"
+  expect_code 3 "$rc" "a remote harness-native steer must ride the inbox and await proof"
   recs=$(remote_inbox_records "$rhome")
   [ -n "$recs" ] || fail "a remote '/' steer must land in the remote steering inbox, not a typed plane"
   grep -rqF '/audit the ledger' "$rhome/state/parent-route/rsm.inbox" \
@@ -569,28 +655,26 @@ test_remote_real_failure_still_fails() {
   pass "fm-send remote: a real remote failure still fails loudly with the remote diagnostics"
 }
 
-test_remote_exit3_no_longer_delivered() {
+test_remote_exit3_without_receipt_is_unknown() {
   local dir fb ssh_log home rhome rc err
   dir="$TMP_ROOT/remote-exit3"; mkdir -p "$dir"
   fb=$(make_stubs "$dir"); ssh_log="$dir/ssh.log"; : > "$ssh_log"
   rhome=$(setup_remote_secondmate_home remote-exit3)
   home=$(setup_remote_parent_home remote-exit3 "$rhome")
 
-  # The typed-plane remote transport remapped a leg exit 3 to "delivered with
-  # confirmation pending". That transport is deleted: any nonzero remote leg
-  # status is a failure, never a delivery claim.
+  # A bare exit 3 cannot prove whether the host-local enqueue happened.
   rc=0
   send_env "$fb" "$home" "$ssh_log" FM_FAKE_SSH_RC=3 \
     "$SEND" rsm "please rename the metric" >"$dir/out" 2>"$dir/err" || rc=$?
   err=$(cat "$dir/err")
-  [ "$rc" -ne 0 ] || fail "a nonzero remote leg must no longer be remapped to delivered"
-  assert_not_contains "$err" "delivered to remote secondmate" \
-    "the deleted exit-3-as-delivered remap must be gone"
-  assert_contains "$err" "steer not sent to remote secondmate rsm" \
-    "a failed remote leg must report the steer as not sent"
-  [ -z "$(pending_record "$home")" ] \
-    || fail "a failed remote leg must discard its undelivered expectation"
-  pass "fm-send remote: exit 3 from the remote leg is a failure, never a delivery claim"
+  [ "$rc" -ne 0 ] || fail "a bare exit 3 must not claim acknowledgement"
+  assert_contains "$err" "without a valid proof receipt" \
+    "the sender must report the missing receipt"
+  assert_contains "$err" "FM_PENDING_REPLY_EXISTING_CORR=" \
+    "the sender must give correlation-reusing recovery"
+  [ -n "$(pending_record "$home")" ] \
+    || fail "an ambiguous remote leg must preserve its expectation"
+  pass "fm-send remote: exit 3 without a matching receipt preserves unknown delivery"
 }
 
 test_remote_transport_loss_preserves_expectation() {
@@ -668,7 +752,7 @@ test_remote_send_budget_bounds_busy_lane() {
   send_env "$fb" "$home" "$ssh_log" \
     "$SEND" rsm --fire-and-forget "$delivery" "reconcile your own books" \
     >"$dir/retry.out" 2>"$dir/retry.err" \
-    || fail "the same-delivery-id retry after the budget hit failed"
+    || [ "$?" -eq 3 ] || fail "the same-delivery-id retry after the budget hit failed"
   count=$(remote_inbox_records "$rhome" | grep -c . || true)
   [ "$count" = 1 ] || fail "the same-delivery-id retry did not dedup onto one record, found $count"
 
@@ -785,6 +869,9 @@ test_local_pending_does_not_close_resolve_key() {
   pass "fm-send local: an unconfirmed submit still never closes a --resolve-key decision"
 }
 
+test_remote_proof_and_invalid_receipt
+test_remote_zero_exit_without_receipt_is_rejected
+test_remote_acknowledged_replay_is_proven_without_duplicate
 test_remote_steer_lands_in_remote_inbox
 test_remote_rerun_is_idempotent
 test_remote_retry_failure_preserves_ambiguous_expectation
@@ -795,7 +882,7 @@ test_remote_expected_host_revalidates_final_route
 test_remote_resolve_key_closes_at_enqueue
 test_remote_slash_rides_inbox
 test_remote_real_failure_still_fails
-test_remote_exit3_no_longer_delivered
+test_remote_exit3_without_receipt_is_unknown
 test_remote_transport_loss_preserves_expectation
 test_remote_send_budget_bounds_busy_lane
 test_local_pending_reports_delivered_unconfirmed

@@ -43,7 +43,9 @@ while IFS=$'\t' read -r id branch head tip result paths; do
     note="Landing trial merge unknown: task=$id branch=$branch head=$head landing=$LANDING tip=$tip. A ref or trial merge could not be read; inspect before treating this branch as conflict-free."
   fi
   sent=0 woke=0
-  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 "$SEND_BIN" "$id" "$note" >/dev/null || sent=1
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 "$SEND_BIN" "$id" "$note" >/dev/null || sent=$?
+  [ "$sent" -eq 3 ] || [ "$sent" -eq 0 ] || sent=1
+  [ "$sent" -ne 3 ] || sent=0
   fm_wake_append check "landing-conflict-$id-$event" "check: $note" || woke=1
   if [ "$sent" -eq 0 ] && [ "$woke" -eq 0 ]; then
     tmp=$(mktemp "$STATE/.landing-conflict-notified.XXXXXX") || { failed=1; continue; }

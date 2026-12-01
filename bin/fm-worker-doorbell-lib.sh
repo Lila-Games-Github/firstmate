@@ -9,7 +9,7 @@
 # shellcheck source=bin/fm-wake-lib.sh
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 fm_worker_doorbell_send() {
-  local task=$1 message=$2 digest dir lock record now next=0 delay=30 notified=0 tmp rc=0
+  local task=$1 message=$2 digest dir lock record now next=0 delay=30 notified=0 tmp rc=0 send_rc=0
   if command -v sha256sum >/dev/null 2>&1; then
     digest=$(printf '%s\n%s\n' "$task" "$message" | sha256sum | cut -d ' ' -f1) || return 1
   else
@@ -28,8 +28,9 @@ fm_worker_doorbell_send() {
     fm_lock_release "$lock"
     return 75
   fi
-  if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 \
-    "$SCRIPT_DIR/fm-send.sh" "$task" "$message" >/dev/null 2>&1; then
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_SEND_IDEMPOTENT=1 \
+    "$SCRIPT_DIR/fm-send.sh" "$task" "$message" >/dev/null 2>&1 || send_rc=$?
+  if [ "$send_rc" -eq 0 ] || [ "$send_rc" -eq 3 ]; then
     rm -f "$record"
   else
     # Keep wake acknowledgement excluded until the failure record is durable.

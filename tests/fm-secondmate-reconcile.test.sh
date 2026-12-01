@@ -364,7 +364,7 @@ test_the_ask_never_arms_a_reply_expectation_or_a_re_ring() {
     FM_FAKE_TMUX_LOG="$TMP_ROOT/fireforget-tmux.log" \
     FM_FAKE_TMUX_CAPTURE="$TMP_ROOT/fireforget-fake/pane.txt" \
     "$ROOT/bin/fm-send.sh" mate "an ordinary steer that does expect handling" >/dev/null 2>&1 \
-    || fail "the control steer could not be recorded"
+    || [ "$?" -eq 3 ] || fail "the control steer could not be recorded"
   ladder=$(FM_TASK_INBOX_GRACE_SECS=0 bash -c '. "$1"; fm_task_inbox_due_action "$2" "$3"' _ \
     "$ROOT/bin/fm-task-inbox-lib.sh" "$home/state" mate 2>&1 || true)
   case "$ladder" in

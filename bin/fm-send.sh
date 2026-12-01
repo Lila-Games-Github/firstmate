@@ -23,10 +23,13 @@
 # local task, or the remote home's host-local inbox reached through fm-on.sh
 # for a remote secondmate - and the terminal receives only one short constant
 # self-describing doorbell line plus Enter, best-effort. The durable record IS
-# the delivery, so the record's fate alone governs the exit: 0 = the steer is
-# durably sent (recorded); nonzero = nothing was confirmed delivered and a
-# resend is appropriate (unresolvable target, an endpoint that cannot be
-# locked and revalidated or that retired or changed, an unwritable record, a
+# the delivery, and the worker's move into handled/ proves action. A send
+# waits FM_SEND_PROOF_WAIT_SECS (0-3, default 2) for that exact acknowledgement:
+# 0 = acknowledged; 3 = queued but not confirmed; 4 = invalid receipt. Both
+# unconfirmed results name a recovery action that avoids a new enqueue. Other nonzero means
+# nothing was confirmed delivered and a resend is appropriate (unresolvable
+# target, an endpoint that cannot be locked and revalidated or that retired or
+# changed, an unwritable record, a
 # failed or lost remote transport) or a decision-close append failed after
 # delivery (the error then carries the exact manual close). The remote enqueue
 # is idempotent: the remote leg deduplicates an exact re-run of the same
@@ -39,19 +42,16 @@
 # fire-and-forget request instead retries with its same caller-supplied delivery
 # id. A still-unconfirmed reply-bearing request keeps its reply expectation
 # preserved for the record that may have landed.
-# Pending-reply bookkeeping trouble after a durable enqueue NEVER exits
-# nonzero: with the recovery marker stored the watcher reconciles it silently,
-# and with both the commit and the marker lost the send prints a distinct
-# "reply-tracking-degraded (steer delivered, do not resend)" warning instead,
-# because a resend-inviting status there would duplicate a delivered
-# instruction. There is no delivered-unconfirmed
-# outcome on this plane: "did the doorbell land" is no longer the question -
-# "was the message acted on" is, and that is answered asynchronously for an
-# ordinary record by the worker's acknowledgement move into handled/. The
+# Pending-reply bookkeeping trouble after a durable enqueue does not change
+# its proof result: with the recovery marker stored the watcher reconciles it
+# silently, and with both the commit and the marker lost the send prints a
+# distinct "reply-tracking-degraded (steer delivered, do not resend)" warning.
+# The worker's acknowledgement move into handled/ is the proof signal. The
 # watcher re-rings an unacknowledged message while its endpoint remains
 # available, escalates after the bounded ladder, and instead routes a positively
 # dead or missing endpoint directly to recovery without typing. An explicit
-# fire-and-forget record is excluded from that ladder.
+# fire-and-forget record is excluded from that ladder, but its acknowledgement
+# can still prove the send when it arrives within the bounded wait.
 # bin/fm-task-inbox-lib.sh owns the record format, the doorbell line, and the
 # re-ring ladder. The composer pre-check before the ring is ADVISORY only: when
 # the composer visibly holds pending text the ring is skipped with a notice and
@@ -110,8 +110,8 @@
 # expectation. On the inbox plane the durable enqueue IS delivery to the task's
 # record, so the expectation is marked delivered at enqueue time; when that
 # bookkeeping commit fails after its durable recovery marker is stored, the
-# send remains successful and watcher reconciliation owns the repair, and when
-# the commit and marker are BOTH lost the send still remains successful with a
+# watcher reconciliation owns the repair, and when the commit and marker are
+# BOTH lost the send carries a
 # reply-tracking-degraded warning naming the expectation an operator must
 # inspect (it can no longer reconcile or escalate on its own). Only a
 # failed enqueue discards the expectation. On the typed plane an unconfirmed submit (exit 3) keeps
@@ -127,9 +127,11 @@
 # (bin/fm-remote-secondmate-control.sh cmd_send) that writes the message as a
 # durable record into the remote home's steering inbox and rings the remote
 # doorbell, best-effort. The remote record is the delivery, exactly as it is
-# locally: leg exit 0 means durably recorded (fm-send then exits 0, marks the
-# pending-reply expectation delivered, and closes any --resolve-key
-# decisions), and any real remote failure fails loudly with the remote leg's
+# locally: the leg reports an exact acknowledgement receipt for exit 0 or a
+# queued proof receipt for exit 3 or invalid proof receipt for exit 4. fm-send verifies that receipt,
+# marks the pending-reply expectation delivered for either durable outcome,
+# and closes any --resolve-key decisions at enqueue as before. Any real remote
+# failure fails loudly with the remote leg's
 # own stderr attached. Transport loss (ssh exit 255) means completion unknown,
 # so fm-send retries the identical leg once - safe because the remote write
 # deduplicates the same request onto the same record - and a still-lost
@@ -909,6 +911,8 @@ else
     fi
     remote_rc=0
     remote_completion_unknown=0
+    remote_missing_receipt=0
+    remote_out=''
     REMOTE_SEND_ARGS=("$TARGET_REMOTE_ID" "$MESSAGE")
     [ -z "$FIRE_AND_FORGET_ID" ] || REMOTE_SEND_ARGS+=(fire-and-forget)
     # Each transport attempt is bounded by FM_SEND_REMOTE_BUDGET seconds.
@@ -918,17 +922,31 @@ else
     # retry that would only wait out the same busy remote queue again. (A
     # remote job's own timeout also relays as 124; treating it as unconfirmed
     # stays safe because the remote enqueue deduplicates.)
-    fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
-      fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" </dev/null || remote_rc=$?
+    remote_out=$(fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
+      fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" </dev/null) || remote_rc=$?
     if [ "$remote_rc" -eq 124 ]; then
       remote_completion_unknown=1
     elif [ "$remote_rc" -eq 255 ]; then
       remote_completion_unknown=1
       remote_rc=0
-      fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
-        fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" </dev/null || remote_rc=$?
+      remote_out=$(fm_run_timed "$FM_SEND_REMOTE_BUDGET" "$SCRIPT_DIR/fm-on.sh" "$TARGET_REMOTE_ID" \
+        fm-remote-secondmate-control.sh send "${REMOTE_SEND_ARGS[@]}" </dev/null) || remote_rc=$?
     fi
     fm_lock_release "$REMOTE_META_LOCK"
+    remote_proof_unconfirmed=0
+    remote_proof_invalid=0
+    if { [ "$remote_rc" -eq 3 ] && [ "$remote_out" = "$FM_TASK_INBOX_PROOF_QUEUED" ]; } ||
+      { [ "$remote_rc" -eq 4 ] && [ "$remote_out" = "$FM_TASK_INBOX_PROOF_INVALID" ]; }; then
+      remote_proof_unconfirmed=1
+      [ "$remote_out" != "$FM_TASK_INBOX_PROOF_INVALID" ] || remote_proof_invalid=1
+      remote_rc=0
+    elif [ "$remote_rc" -eq 0 ] && [ "$remote_out" = "$FM_TASK_INBOX_PROOF_ACK" ]; then
+      :
+    elif [ "$remote_rc" -eq 0 ] || [ "$remote_rc" -eq 3 ] || [ "$remote_rc" -eq 4 ]; then
+      remote_completion_unknown=1
+      remote_missing_receipt=1
+      remote_rc=1
+    fi
     if [ "$remote_rc" -ne 0 ] && [ "$remote_completion_unknown" -eq 1 ]; then
       if [ -n "$FIRE_AND_FORGET_ID" ]; then
         echo "error: fire-and-forget steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (delivery-id=$FIRE_AND_FORGET_ID); retry only with the same delivery id" >&2
@@ -937,7 +955,9 @@ else
       if [ -n "$PENDING_REPLY_CORR" ]; then
         fm_pending_reply_mark_delivery_unknown "$STATE" "$PENDING_REPLY_CORR" || true
       fi
-      if [ "$remote_rc" -eq 255 ]; then
+      if [ "$remote_missing_receipt" -eq 1 ]; then
+        echo "error: steer to remote secondmate $TARGET_REMOTE_ID is not-confirmed (remote transport returned without a valid proof receipt). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:" >&2
+      elif [ "$remote_rc" -eq 255 ]; then
         echo "error: steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (transport lost twice; remote completion unknown). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:" >&2
       elif [ "$remote_rc" -eq 124 ]; then
         echo "error: steer to remote secondmate $TARGET_REMOTE_ID is unconfirmed (the remote transport did not complete within its ${FM_SEND_REMOTE_BUDGET}s budget; remote completion unknown). Only the correlation-reusing resend below is idempotent and lands on the same remote inbox record:" >&2
@@ -980,6 +1000,16 @@ else
       fm_send_close_resolved_keys "$RESOLVE_ANSWER_TEXT" || exit 1
       fm_send_feed_resolved_holds "$RESOLVE_ANSWER_TEXT" || exit 1
     fi
+    if [ "$remote_proof_unconfirmed" -eq 1 ]; then
+      if [ "$remote_proof_invalid" -eq 1 ]; then
+        echo "not-confirmed: invalid remote acknowledgement; inspect the remote inbox receipt before recovery. Do not resend with a new correlation or delivery id." >&2
+        exit 4
+      else
+        echo "not-confirmed: remote steer is queued; inspect the remote inbox and help the worker handle it. Do not resend with a new correlation or delivery id." >&2
+      fi
+      exit 3
+    fi
+    echo "fm-send: remote acknowledgement confirmed" >&2
     exit 0
   fi
   if [ "$INBOX_PLANE" = 1 ]; then
@@ -1061,13 +1091,24 @@ else
     # because the watcher owns loss detection from here, either through its
     # bounded re-ring ladder or direct unavailable-endpoint recovery.
     ring_rc=0
-    fm_task_inbox_ring "$TARGET_BACKEND" "$T" "$INBOX_RECORD" "$EXPECTED_LABEL" || ring_rc=$?
-    case "$ring_rc" in
-    1) echo "fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at $INBOX_RECORD and the watcher will re-ring" >&2 ;;
-    2) echo "fm-send: doorbell did not reach $T; the steer is durably recorded at $INBOX_RECORD and the watcher will re-ring" >&2 ;;
-    3) echo "fm-send: doorbell not typed because the agent in $T has exited; the steer is durably recorded at $INBOX_RECORD for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane" >&2 ;;
+    case "$INBOX_RECORD" in
+      */handled/*.msg) echo "fm-send: this steer was already acknowledged at $INBOX_RECORD; nothing re-rung" >&2 ;;
+      *)
+        fm_task_inbox_ring "$TARGET_BACKEND" "$T" "$INBOX_RECORD" "$EXPECTED_LABEL" || ring_rc=$?
+        case "$ring_rc" in
+        1) echo "fm-send: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at $INBOX_RECORD and the watcher will re-ring" >&2 ;;
+        2) echo "fm-send: doorbell did not reach $T; the steer is durably recorded at $INBOX_RECORD and the watcher will re-ring" >&2 ;;
+        3) echo "fm-send: doorbell not typed because the agent in $T has exited; the steer is durably recorded at $INBOX_RECORD for recovery (stuck-crewmate-recovery), and the watcher will not re-ring a dead pane" >&2 ;;
+        esac
+        ;;
     esac
-    exit 0
+    proof_rc=0
+    fm_task_inbox_wait_proof "$INBOX_RECORD" "$MESSAGE" "${FIRE_AND_FORGET_ID:+fire-and-forget}" || proof_rc=$?
+    case "$proof_rc" in
+      0) echo "fm-send: acknowledged record $INBOX_RECORD" >&2; exit 0 ;;
+      1) echo "not-confirmed: steer is queued at $INBOX_RECORD; inspect that inbox and help the worker handle it (clear pending composer text or recover the endpoint). Do not blindly resend." >&2; exit 3 ;;
+      *) echo "not-confirmed: invalid acknowledgement for $INBOX_RECORD; inspect the receipt before recovery. Do not blindly resend." >&2; exit 4 ;;
+    esac
   fi
   # Slash commands open a completion popup in some TUIs (verified on codex);
   # submitting too fast selects nothing, so give the popup time to settle before

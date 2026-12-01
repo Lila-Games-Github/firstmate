@@ -90,7 +90,11 @@ SH
 #!/usr/bin/env bash
 cat > /dev/null
 printf '%s\n' "$*" >> "$FM_SSH_LOG"
-exit "${FM_FAKE_SSH_RC:-0}"
+if [ "${FM_FAKE_SSH_RC:-0}" -eq 0 ]; then
+  printf 'fm-send-proof:v1:queued\n'
+  exit 3
+fi
+exit "$FM_FAKE_SSH_RC"
 SH
   chmod +x "$fb/fake-ssh"
   printf '%s\n' "$fb"
@@ -101,10 +105,13 @@ SH
 # captured per test when the diagnostic matters.
 run_send() {
   local fb=$1 home=$2 log=$3; shift 3
+  local rc=0
   : > "$log"
   env PATH="$fb:$PATH" \
-    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
-    "$SEND" "$@" 2>/dev/null
+    FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=0 \
+    "$SEND" "$@" 2>/dev/null || rc=$?
+  [ "$rc" -ne 3 ] || rc=0
+  return "$rc"
 }
 
 setup_home() {  # <name> -> echoes a fresh home dir with an empty state/
@@ -298,7 +305,7 @@ test_failed_ring_still_closes_at_enqueue() {
   env PATH="$fb:$PATH" FM_FAKE_TMUX_SEND_FAIL=1 \
     FM_ROOT_OVERRIDE="$home" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     "$SEND" t5 --resolve-key creds "token is in the vault now" >/dev/null 2>&1; rc=$?
-  expect_code 0 "$rc" "a failed doorbell must not fail the durably enqueued answer"
+  expect_code 3 "$rc" "a failed doorbell leaves the durably enqueued answer unconfirmed"
   grep -qF 'token is in the vault now' "$home/state/t5.inbox/001.msg" \
     || fail "the answer must be durably recorded despite the failed ring"
   grep -F 'resolved [key=creds]' "$home/state/t5.status" >/dev/null \
@@ -429,7 +436,7 @@ test_remote_secondmate_answer_closes_locally() {
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" FM_FAKE_SSH_RC=0 \
     "$SEND" rsm --resolve-key upgrade-window "the weekend, freeze Friday" >/dev/null 2>&1; rc=$?
-  expect_code 0 "$rc" "a remote secondmate answer send should succeed"
+  expect_code 3 "$rc" "a remote secondmate answer should queue without acknowledgement"
   assert_grep 'fm-remote-entrypoint.sh' "$ssh_log" \
     "the answer message should cross the remote transport"
   grep -F 'resolved [key=upgrade-window]: answered: the weekend, freeze Friday' "$home/state/rsm.status" >/dev/null \
@@ -466,7 +473,7 @@ test_remote_reply_corr_tag_does_not_block_resolve_key() {
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" FM_FAKE_SSH_RC=0 \
     "$SEND" rsm --resolve-key loan-installment-cadence-amount "monthly" >/dev/null 2>&1; rc=$?
-  expect_code 0 "$rc" "answering a corr-tagged remote decision should succeed, not refuse as unknown"
+  expect_code 3 "$rc" "answering a corr-tagged remote decision should queue without acknowledgement"
   grep -F 'resolved [key=loan-installment-cadence-amount]: answered: monthly' "$home/state/rsm.status" >/dev/null \
     || fail "the closing resolved line is missing:"$'\n'"$(cat "$home/state/rsm.status")"
 
@@ -711,7 +718,7 @@ test_remote_reserved_pending_reply_key_closes_locally() {
     FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" FM_SEND_LOG="$log" FM_SEND_SETTLE=0 \
     FM_SSH_BIN="$fb/fake-ssh" FM_SSH_LOG="$ssh_log" FM_FAKE_SSH_RC=0 \
     "$SEND" rsm --resolve-key "$key" "ack the missed-reply hold" >/dev/null 2>&1; rc=$?
-  expect_code 0 "$rc" "a remote reserved-key --resolve-key should succeed"
+  expect_code 3 "$rc" "a remote reserved-key answer should queue without acknowledgement"
   grep -F "pending-reply-resolved: task=rsm pending-reply-id=$corr via=operator-resolve-key" \
     "$home/state/rsm.status" >/dev/null \
     || fail "the remote operator close did not write the owning library's close note: $(cat "$home/state/rsm.status")"

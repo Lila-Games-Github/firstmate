@@ -285,14 +285,22 @@ cmd_send() {
       # The dedup landed on a record the worker already acknowledged: the
       # steer was delivered and acted on, so there is nothing to announce.
       printf 'notice: this steer was already delivered and acknowledged at %s; nothing re-rung\n' "$rec" >&2
-      return 0
+      ;;
+    *)
+      fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" || ring_rc=$?
+      case "$ring_rc" in
+        1) printf 'notice: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at %s\n' "$rec" >&2 ;;
+        2) printf 'notice: doorbell did not reach %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
+        3) printf 'notice: doorbell not typed because the agent in %s has exited; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
+      esac
       ;;
   esac
-  fm_task_inbox_ring "$REMOTE_ENDPOINT_BACKEND" "$REMOTE_ENDPOINT_TARGET" "$rec" "fm-$id" || ring_rc=$?
-  case "$ring_rc" in
-    1) printf 'notice: doorbell skipped (composer visibly holds pending text); the steer is durably recorded at %s\n' "$rec" >&2 ;;
-    2) printf 'notice: doorbell did not reach %s; the steer is durably recorded at %s\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
-    3) printf 'notice: doorbell not typed because the agent in %s has exited; the steer is durably recorded at %s for recovery\n' "$REMOTE_ENDPOINT_TARGET" "$rec" >&2 ;;
+  proof_rc=0
+  fm_task_inbox_wait_proof "$rec" "$message" "$delivery_mode" || proof_rc=$?
+  case "$proof_rc" in
+    0) printf '%s\n' "$FM_TASK_INBOX_PROOF_ACK" ;;
+    1) printf '%s\n' "$FM_TASK_INBOX_PROOF_QUEUED"; printf 'not-confirmed: remote steer is queued at %s; inspect the remote inbox and help the worker handle it. Do not resend with a new correlation or delivery id.\n' "$rec" >&2; return 3 ;;
+    *) printf '%s\n' "$FM_TASK_INBOX_PROOF_INVALID"; printf 'not-confirmed: invalid acknowledgement for %s; inspect the remote inbox receipt before recovery. Do not resend with a new correlation or delivery id.\n' "$rec" >&2; return 4 ;;
   esac
 }
 
