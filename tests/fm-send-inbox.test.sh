@@ -184,6 +184,34 @@ test_concurrent_sends_get_distinct_proof() {
   pass 'fm-send proof: concurrent identical sends each confirm their own sequenced record'
 }
 
+test_fixed_clock_keeps_proof_wait_bounded() {
+  local dir rc=0
+  dir=$(setup_case proof-fixed-clock)
+  cat > "$dir/fakebin/date" <<'SH'
+#!/usr/bin/env bash
+if [ "$*" = '+%s' ]; then printf '1000\n'; else /bin/date "$@"; fi
+SH
+  chmod +x "$dir/fakebin/date"
+  env PATH="$dir/fakebin:$PATH" FM_ROOT_OVERRIDE="$dir/home" FM_HOME="$dir/home" \
+    FM_SEND_LOG="$dir/send.log" FM_SEND_SETTLE=0 FM_SEND_PROOF_WAIT_SECS=1 \
+    python3 - "$SEND" <<'PY' >"$dir/out" 2>"$dir/err" || rc=$?
+import subprocess
+import sys
+
+try:
+    sent = subprocess.run([sys.argv[1], "t1", "fixed clock proof request"], timeout=3,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+sys.stdout.buffer.write(sent.stdout)
+sys.stderr.buffer.write(sent.stderr)
+sys.exit(sent.returncode)
+PY
+  expect_code 3 "$rc" 'a fixed clock must still reach the queued proof deadline'
+  assert_contains "$(cat "$dir/err")" 'not-confirmed: steer is queued' 'fixed-clock wait must retain recovery guidance'
+  pass 'fm-send proof: a frozen wall clock cannot extend the bounded wait'
+}
+
 record_body() { # <record>
   bash -c '. "$1"; fm_task_inbox_body "$2"' _ "$ROOT/bin/fm-task-inbox-lib.sh" "$2"
 }
@@ -502,6 +530,7 @@ test_empty_message_refused() {
 
 test_proof_immediate_delayed_and_invalid
 test_concurrent_sends_get_distinct_proof
+test_fixed_clock_keeps_proof_wait_bounded
 test_text_steer_rides_inbox
 test_multiline_steer_is_legal
 test_resend_enqueues_new_sequence

@@ -97,7 +97,7 @@ FM_TASK_INBOX_PROOF_INVALID='fm-send-proof:v1:invalid'
 # 2 for a malformed or mismatched receipt. A receipt is never inferred from a
 # successful doorbell or a record merely present in the inbox.
 fm_task_inbox_wait_proof() {  # <record-path> <exact-body> [delivery-mode]
-  local rec=$1 body=$2 mode=${3:-} handled deadline tmp have rc=1
+  local rec=$1 body=$2 mode=${3:-} handled polls tmp have rc=1
   local wait=${FM_SEND_PROOF_WAIT_SECS:-$FM_TASK_INBOX_PROOF_WAIT_DEFAULT}
   case "$wait" in 0|1|2|3) ;; *) wait=$FM_TASK_INBOX_PROOF_WAIT_DEFAULT ;; esac
   case "$rec" in
@@ -107,7 +107,9 @@ fm_task_inbox_wait_proof() {  # <record-path> <exact-body> [delivery-mode]
   tmp=$(mktemp "${rec%/*}/.proof.XXXXXX") || return 2
   printf '%s' "$body" > "$tmp" || { rm -f "$tmp"; return 2; }
   have=$(mktemp "${rec%/*}/.proof.XXXXXX") || { rm -f "$tmp"; return 2; }
-  deadline=$(( $(date +%s) + wait ))
+  # Count bounded sleeps instead of trusting wall time: some callers run with
+  # a fixed date fixture, and a clock can move backwards during a send.
+  polls=$((wait * 10))
   while :; do
     if [ -e "$handled" ] || [ -L "$handled" ]; then
       if [ -f "$handled" ] && [ ! -L "$handled" ] &&
@@ -121,8 +123,9 @@ fm_task_inbox_wait_proof() {  # <record-path> <exact-body> [delivery-mode]
       fi
       break
     fi
-    [ "$(date +%s)" -lt "$deadline" ] || break
-    sleep 0.1
+    [ "$polls" -gt 0 ] || break
+    polls=$((polls - 1))
+    /bin/sleep 0.1
   done
   rm -f "$tmp" "$have"
   return "$rc"
