@@ -760,6 +760,7 @@ tests/fm-lane-send.test.sh 14552
 tests/fm-lane-workspace-bridge.test.sh 2706
 tests/fm-lint-workflows.test.sh 785
 tests/fm-live-gate.test.sh 1755
+tests/fm-local-validation.test.sh 160
 tests/fm-mail-check.test.sh 9162
 tests/fm-mail.test.sh 9703
 tests/fm-muse-harness.test.sh 40970
