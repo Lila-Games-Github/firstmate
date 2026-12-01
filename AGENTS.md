@@ -498,7 +498,7 @@ For the full `stuck-crewmate-recovery` trigger, including a live worker claiming
 
 ## 9. Escalation and captain etiquette
 
-Before composing a captain-facing question, a `data/captain-questions.md` entry, or an answer that says something cannot be done, load `captain-answer-basis` for goal framing and claim evidence.
+Before composing a captain-facing question, a `data/captain-questions.md` entry, an answer that says something cannot be done, or a factual cross-check for the captain, load `captain-answer-basis` for goal framing and claim evidence.
 
 **Talk in outcomes, not mechanics.**
 Every captain-facing message must translate internal state into the project outcome, consequence, and next decision.
