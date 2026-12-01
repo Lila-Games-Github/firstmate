@@ -272,7 +272,7 @@ effective_payload() {  # <data.json> <dest.json>
 }
 
 command_build() {
-  local data=${1-} board json tmp sid extracted effective
+  local data=${1-} board json tmp sid extracted effective stage_rows staged
   [ "$#" -eq 1 ] || { usage >&2; exit 2; }
   command -v jq >/dev/null 2>&1 || fail "jq is required"
   [ -f "$data" ] || fail "board data does not exist: $data"
@@ -288,6 +288,16 @@ command_build() {
     rm -f -- "$effective"
     fail "cannot reconcile the board payload against landed work"
   fi
+  # Review rows are projected from journals, never authored in board payloads.
+  # Always replace an injected field so stale caller data cannot override state.
+  stage_rows=$(FM_STATE_OVERRIDE="${FM_STATE_OVERRIDE:-$FM_HOME/state}" "$SCRIPT_DIR/fm-fix-stage.py" rows) \
+    || { rm -f -- "$effective"; fail "cannot read fix stage journals"; }
+  staged=$(mktemp "${TMPDIR:-/tmp}/fm-bearings-stages.XXXXXX") || fail "cannot stage fix rows"
+  if ! jq --argjson rows "$stage_rows" '.fix_stages = $rows' "$effective" > "$staged"; then
+    rm -f -- "$effective" "$staged"
+    fail "cannot project fix stage rows"
+  fi
+  mv -f -- "$staged" "$effective" || fail "cannot publish fix stage rows"
   json=$(jq -c . "$effective") || { rm -f -- "$effective"; fail "cannot compact the board data"; }
   rm -f -- "$effective"
   # `<` never appears in JSON syntax outside strings, so escaping every

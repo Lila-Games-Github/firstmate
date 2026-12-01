@@ -1674,12 +1674,12 @@ procevent_surface_after_output() {
 }
 
 procevent_surface_queued() {
-  local key reason captured="" stranded="" unstarted="" delivery="" remote_children=""
+  local key reason captured="" stranded="" unstarted="" delivery="" remote_children="" stages=""
   PROCEVENT_SURFACED=
   [ -s "$FM_WAKE_QUEUE" ] || return 0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
   while IFS= read -r key; do
-    case "$key" in procevent:*|worker-doorbell:*|remote-child:*) ;; *) continue ;; esac
+    case "$key" in procevent:*|worker-doorbell:*|remote-child:*|fix-stage:*) ;; *) continue ;; esac
     [ -e "$(procevent_surfaced_marker "$key")" ] && continue
     PROCEVENT_SURFACED="$PROCEVENT_SURFACED $key"
     # A stranded source or one whose launch never proved itself is the opposite
@@ -1687,6 +1687,7 @@ procevent_surface_queued() {
     # a capture would present it as healthy, which is the shape of defect
     # these wakes exist to surface.
     case "$key" in
+      fix-stage:*) stages="$stages $key" ;;
       worker-doorbell:*) delivery="$delivery $key" ;;
       remote-child:*) remote_children="$remote_children $key" ;;
       procevent:*:stranded:*) stranded="$stranded $key" ;;
@@ -1715,6 +1716,10 @@ procevent_surface_queued() {
   if [ -n "$remote_children" ]; then
     [ "$reason" = "check:" ] || reason="$reason;"
     reason="$reason remote child inventory:$remote_children"
+  fi
+  if [ -n "$stages" ]; then
+    [ "$reason" = "check:" ] || reason="$reason;"
+    reason="$reason fix stage stale:$stages"
   fi
   # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
   FM_WAKE_POST_OUTPUT_ACTION=procevent_surface_after_output
@@ -2317,6 +2322,15 @@ while :; do
   if [ -d "$STATE/procevent" ]; then
     FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" reconcile >/dev/null 2>&1 || true
   fi
+  # Stages persist independently of panes and status prose. Only enrolled homes
+  # pay for this scan; the journal retains age and queue acknowledgement.
+  for stage_file in "$STATE"/*.stage; do
+    [ -e "$stage_file" ] || [ -L "$stage_file" ] || continue
+    if ! FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.sh" scan; then
+      wake "check: fix stage scan failed"
+    fi
+    break
+  done
   # Then deliver any queued-but-unsurfaced result, including one a runner
   # published while this watcher was between cycles.
   procevent_surface_queued

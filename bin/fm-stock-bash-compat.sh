@@ -29,10 +29,11 @@ LANE_SEND_TIMEOUT=${FM_STOCK_BASH_LANE_SEND_TIMEOUT:-90}
 FARM_RESULTS_TIMEOUT=${FM_STOCK_BASH_FARM_RESULTS_TIMEOUT:-90}
 PR_WAIT_TIMEOUT=${FM_STOCK_BASH_PR_WAIT_TIMEOUT:-30}
 FRESH_READER_TIMEOUT=${FM_STOCK_BASH_FRESH_READER_TIMEOUT:-30}
+FIX_STAGE_TIMEOUT=${FM_STOCK_BASH_FIX_STAGE_TIMEOUT:-90}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child]" >&2
+    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage]" >&2
     exit 2
   fi
   selected=$2
@@ -64,6 +65,7 @@ validate_timeout FM_STOCK_BASH_LANE_SEND_TIMEOUT "$LANE_SEND_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FARM_RESULTS_TIMEOUT "$FARM_RESULTS_TIMEOUT"
 validate_timeout FM_STOCK_BASH_PR_WAIT_TIMEOUT "$PR_WAIT_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FRESH_READER_TIMEOUT "$FRESH_READER_TIMEOUT"
+validate_timeout FM_STOCK_BASH_FIX_STAGE_TIMEOUT "$FIX_STAGE_TIMEOUT"
 
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$ROOT/bin/fm-timeout-lib.sh"
@@ -192,6 +194,9 @@ run_consumer remote-export "remote local-only brief launch and promotion" "$MERG
   env FM_TASK_DELIVERY_TEST_ONLY=remote-local "$STOCK_BASH" "$ROOT/tests/fm-task-delivery.test.sh"
 run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$MERGE_TIMEOUT" 1 \
   "$STOCK_BASH" "$ROOT/tests/fm-remote-child-check.test.sh"
+# Covers watcher scan/surface, PR and merge boundaries, and board projection.
+run_consumer fix-stage "per-fix stage boundaries and consumers" "$FIX_STAGE_TIMEOUT" 10 \
+  "$STOCK_BASH" "$ROOT/tests/fm-fix-stage.test.sh"
 [ "$ran_consumer" -eq 1 ] || {
   echo "::error::unknown stock Bash consumer: $selected" >&2
   exit 2
