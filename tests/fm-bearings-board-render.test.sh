@@ -64,7 +64,8 @@ render_board() {  # <home> <underway-json> <charted-json> [charted_more] [charte
     --argjson more "$more" --argjson warning_more "$warning_more" '{
     schema:"fm-bearings-board.v1", home:"render-home", generated:"2026-08-26T00:00Z",
     prs_live:false, captains_call:[], underway:$underway, landed:[],
-    charted:$charted, charted_more:$more, charted_warning_more:$warning_more}' > "$data"
+    charted:$charted, charted_more:$more, charted_warning_more:$warning_more,
+    fix_stages:[{id:"caller-injected",stage:"merged"}]}' > "$data"
   PATH="$home/fakebin:$PATH" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
     FM_PROCEVENT_CLAIM_ROOT="$home/procevent-claims" \
@@ -237,3 +238,17 @@ test_warnings_are_excluded_from_the_charted_next_count
 test_a_board_of_only_warnings_still_reports_nothing_queued
 test_omitted_warnings_never_count_as_more_queued
 test_an_omitted_kind_keeps_the_existing_queued_rendering
+
+if [ -n "${FM_STAGE_BOARD_HOME:-}" ]; then
+  home=$(make_home stage-journal)
+  cp "$FM_STAGE_BOARD_HOME/state/fix.stage" "$home/state/fix.stage"
+  out=$(render_board "$home" '[]' '[]')
+  printf '%s' "$out" | jq -e '.fixes | length == 1' >/dev/null \
+    || fail 'journal-only fix missing from review board'
+  assert_equals "$(jq -r .stage "$home/state/fix.stage" | tr '_' ' ')" \
+    "$(printf '%s' "$out" | jq -r '.fixes[0].badges[0].text')" 'review stage follows journal'
+  assert_contains "$(printf '%s' "$out" | jq -r '.fixes[0].title')" 'test/project' 'review identifies repository'
+  expected=$(jq -r '.evidence.captures_ready.path // "Captures pending"' "$home/state/fix.stage")
+  assert_equals "$expected" "$(printf '%s' "$out" | jq -r '.fixes[0].sub')" 'review capture path follows journal'
+  pass 'stage journal review rows are present without composed underway rows'
+fi

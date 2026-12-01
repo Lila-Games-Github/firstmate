@@ -736,6 +736,7 @@ tests/fm-dispatch-resolve.test.sh 4397
 tests/fm-documentation-audiences.test.sh 847
 tests/fm-extension-binding.test.sh 9053
 tests/fm-farm-results.test.sh 9007
+tests/fm-fix-stage.test.sh 16580
 tests/fm-fresh-reader.test.sh 300
 tests/fm-fleet-snapshot-view.test.sh 17465
 tests/fm-fleet-sync.test.sh 35983

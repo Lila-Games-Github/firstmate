@@ -366,6 +366,9 @@ merge_control_cleanup() {
 trap merge_control_cleanup EXIT
 MERGE_CONTROL_LOCK="$STATE/.control-$ID.lock"
 fm_lock_acquire_wait "$MERGE_CONTROL_LOCK"
+if [ -e "$STATE/$ID.stage" ] || [ -L "$STATE/$ID.stage" ]; then
+  FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.py" guard-merge "$ID" "$URL" || exit 1
+fi
 if [ "$TASKLESS" = false ]; then
   if ! fm_backlog_meta_spawn_gen_optional "$META" "$STATE"; then
     echo "error: task $ID changed while waiting to merge; refusing: $FM_BACKLOG_TRANSITION_ERROR" >&2
@@ -1122,6 +1125,9 @@ case "$PROVIDER" in
     require_current_away_authority || away_status=$?
     [ "$away_status" -eq 0 ] || exit "$away_status"
     refuse_github_queue_while_away || exit 2
+    if [ -e "$STATE/$ID.stage" ] || [ -L "$STATE/$ID.stage" ]; then
+      FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.py" guard-merge "$ID" "$URL" "$FM_PR_MERGE_HEAD" || exit 1
+    fi
     merge_status=0
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \

@@ -101,6 +101,11 @@ pr_check_cleanup() {
 }
 trap pr_check_cleanup EXIT
 trap 'exit 1' HUP INT TERM
+# Enrolled fixes must carry capture approval for this exact forge head before
+# any PR metadata or poll publication. Legacy tasks take the no-op path.
+if [ -e "$STATE/$ID.stage" ] || [ -L "$STATE/$ID.stage" ]; then
+  FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.py" record-pr "$ID" "$URL" "$PR_HEAD" || exit 1
+fi
 fm_pr_poll_prepare "$STATE" "$ID" "$PROVIDER" "$URL" "$HOST" "$PROJECT_PATH" "$NUMBER" "$SCRIPT_DIR/fm-pr-poll.sh" \
   || { echo "error: could not prepare PR poll" >&2; exit 1; }
 

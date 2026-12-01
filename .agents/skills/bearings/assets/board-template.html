@@ -343,6 +343,11 @@ a { color: inherit; text-decoration: none; }
   </section>
   </div>
 
+  <section class="bb-section" id="bb-fix-section" hidden>
+    <div class="bb-section__head"><span class="fm-sign fm-sign--eyebrow">Fix review</span></div>
+    <div class="fm-card"><div class="bb-rows" id="bb-fixes"></div></div>
+  </section>
+
   <div class="bb-cols">
     <section class="bb-section">
       <div class="bb-section__head">
@@ -619,6 +624,29 @@ __FM_BEARINGS_BOARD_DATA__
     deck.classList.add("bb-call--empty");
     deck.appendChild(el("div", "bb-empty", "Nothing needs your action right now."));
     stackNav.hidden = true;
+  }
+
+  /* Fix review rows come from the stage journal, independent of composed work. */
+  var fixes = data.fix_stages || [];
+  if (fixes.length) {
+    document.getElementById("bb-fix-section").hidden = false;
+    var rows = document.getElementById("bb-fixes");
+    fixes.forEach(function (fix) {
+      var row = el("div", "bb-row");
+      row.appendChild(badge(fix.stage === "merged" ? "online" : "info", fix.stage.replace(/_/g, " ")));
+      var main = el("div", "bb-row__main");
+      main.appendChild(el("div", "bb-row__title", fix.repo + " · " + fix.id));
+      main.appendChild(el("div", "bb-row__sub", fix.capture_path || "Captures pending"));
+      if (fix.pr_url) {
+        var link = el("a", "bb-row__sub", fix.pr_url);
+        link.href = fix.pr_url;
+        link.target = "_blank";
+        link.rel = "noopener";
+        main.appendChild(link);
+      }
+      row.appendChild(main);
+      rows.appendChild(row);
+    });
   }
 
   /* Underway */

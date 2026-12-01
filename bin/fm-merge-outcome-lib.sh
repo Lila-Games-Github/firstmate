@@ -104,6 +104,12 @@ fm_merge_outcome_report() {  # <home> <state> <task-id> <pr-url> <origin> [autho
   number=$FM_PR_NUMBER
   [ -d "$state" ] && [ ! -L "$state" ] || return 1
 
+  # Both synchronous merges and validated merge polls pass through this owner.
+  # Persist the enrolled stage before reporting success or retiring the poll.
+  if [ -e "$state/$id.stage" ] || [ -L "$state/$id.stage" ]; then
+    FM_STATE_OVERRIDE="$state" "$_FM_MERGE_OUTCOME_LIB_DIR/fm-fix-stage.py" merged "$id" "$FM_PR_URL" || return 1
+  fi
+
   if destination=$(fm_parent_channel_destination "$home" "$state"); then
     line="done [key=merged-$id]: merged $id $FM_PR_URL$suffix"
   else
