@@ -136,7 +136,7 @@ fi
 grep -q 'check failed (7)' "$fixture/error" || fail "wrong tooling rejection"
 pass "known-bad tooling entry point rejected before downstream tests"
 
-printf '#!/usr/bin/env bash\necho smoke > smoke.ok\n' > "$fixture/bin/tool.sh"
+printf '#!/usr/bin/env bash\necho smoke > smoke.ok\n# changed\n' > "$fixture/bin/tool.sh"
 printf '#!/usr/bin/env bash\nexit 8\n' > "$fixture/bin/docs-pr.sh"
 git -C "$fixture" add bin/tool.sh bin/docs-pr.sh
 git -C "$fixture" commit -qm bad-docs
@@ -150,5 +150,5 @@ PY
 if "$validator" "$fixture" "$base" "$fixture/manifest.json" "$fixture/bad.json" >"$fixture/error" 2>&1; then
   fail "failed docs/PR script was accepted"
 fi
-grep -q 'check failed (8)' "$fixture/error" || fail "wrong docs rejection"
+grep -q 'check failed (8)' "$fixture/error" || { cat "$fixture/error"; fail "wrong docs rejection"; }
 pass "known-bad docs/PR entry point rejected"
