@@ -126,6 +126,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+"$SCRIPT_DIR/fm-rule-guard.sh" --command "fm-learning-candidate.sh ${1:-}" >&2 || true
 MAX_TEXT_BYTES=8192
 MAX_RECORD_BYTES=1048576
 

@@ -63,6 +63,8 @@ The shared no-mistakes gate refusal for fleet lifecycle entrypoints is summarize
 | `fm-arm-pretool-check.sh` | Stable PreToolUse transport for the watcher-arm command policy (docs/arm-pretool-check.md) |
 | `fm-one-way-gate.py` | Record and consume exact product-owner grants for four one-way actions, including two narrow standing scopes |
 | `fm-one-way-pretool-check.sh` | Block raw one-way shell commands unless an exact grant can be consumed |
+| `fm-rule-guard.sh` | Show rate-limited corrections from the capture ledger before matching commands |
+| `fm-rule-guard.py` | Validate and select captured corrections for merge, send, and repeat-failure reminders |
 | `fm-arm-command-policy.mjs` | Semantic owner of the watcher-arm PreToolUse policy (docs/arm-pretool-check.md)   |
 | `fm-subagent-pretool-check.sh` | Primary-home delegation-shape PreToolUse guard (docs/subagent-guard.md) |
 | `fm-supervision-instructions.sh` | Render the session-start primary-harness supervision block or the one-line repair instruction |

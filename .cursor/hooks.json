@@ -34,6 +34,12 @@
         "type": "command",
         "command": "\"$CURSOR_PROJECT_DIR\"/bin/fm-one-way-pretool-check.sh --cursor",
         "timeout": 10
+      },
+      {
+        "matcher": "Shell",
+        "type": "command",
+        "command": "\"$CURSOR_PROJECT_DIR\"/bin/fm-rule-guard.sh --cursor",
+        "timeout": 10
       }
     ]
   }
