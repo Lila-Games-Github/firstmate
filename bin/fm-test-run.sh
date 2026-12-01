@@ -725,6 +725,7 @@ tests/fm-composer-codex-idle-live-e2e.test.sh 229
 tests/fm-composer-matrix-live-e2e.test.sh 47
 tests/fm-contributions.test.sh 35676
 tests/fm-correction-scan.test.sh 100
+tests/fm-rule-tradeoffs.test.sh 400
 tests/fm-control-relaunch.test.sh 137013
 tests/fm-control.test.sh 39524
 tests/fm-cursor-harness.test.sh 30212
