@@ -140,6 +140,13 @@ printf '#!/usr/bin/env bash\necho smoke > smoke.ok\n' > "$fixture/bin/tool.sh"
 printf '#!/usr/bin/env bash\nexit 8\n' > "$fixture/bin/docs-pr.sh"
 git -C "$fixture" add bin/tool.sh bin/docs-pr.sh
 git -C "$fixture" commit -qm bad-docs
+python3 - "$fixture/manifest.json" <<'PY'
+import json, sys
+p = sys.argv[1]
+d = json.load(open(p))
+d['changes']['bin/docs-pr.sh'] = ['code']
+open(p, 'w').write(json.dumps(d))
+PY
 if "$validator" "$fixture" "$base" "$fixture/manifest.json" "$fixture/bad.json" >"$fixture/error" 2>&1; then
   fail "failed docs/PR script was accepted"
 fi
