@@ -2022,6 +2022,10 @@ test_direct_pr_ci_and_data_tooling_contract() {
   assert_grep 'authoritative input' "$brief" 'brief omitted real data/tooling invocation'
   assert_grep "source's own counts" "$brief" 'brief omitted source record counts'
   assert_grep 'known-bad fixture' "$brief" 'brief omitted rejected validator fixture'
+  assert_grep 'select tests mechanically from changed files and named nodes or symbols' "$brief" 'brief omitted local test selection'
+  assert_grep 'compare a rendered frame with its reference' "$brief" 'brief omitted visual comparison'
+  assert_grep 'start phone fixtures from a real saved player state' "$brief" 'brief omitted saved-state origin'
+  assert_grep 'fm-local-validation.py' "$brief" 'brief omitted local validation entry point'
   assert_grep 'Refuse a completion report' "$brief" 'brief does not refuse count-less completion'
   pass 'direct PR and data/tooling completion contracts are generated'
 }
