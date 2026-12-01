@@ -18,6 +18,7 @@ BEARINGS_OVERSIZED_TIMEOUT=${FM_STOCK_BASH_BEARINGS_OVERSIZED_TIMEOUT:-180}
 PUBLIC_FOLLOWUP_TIMEOUT=${FM_STOCK_BASH_PUBLIC_FOLLOWUP_TIMEOUT:-60}
 WATCH_CHURN_TIMEOUT=${FM_STOCK_BASH_WATCH_CHURN_TIMEOUT:-60}
 LEARNING_TIMEOUT=${FM_STOCK_BASH_LEARNING_TIMEOUT:-30}
+RULE_REMINDER_TIMEOUT=${FM_STOCK_BASH_RULE_REMINDER_TIMEOUT:-30}
 MERGE_TIMEOUT=${FM_STOCK_BASH_MERGE_TIMEOUT:-120}
 LANDING_TIMEOUT=${FM_STOCK_BASH_LANDING_TIMEOUT:-90}
 LANDING_SPEC_TIMEOUT=${FM_STOCK_BASH_LANDING_SPEC_TIMEOUT:-240}
@@ -31,7 +32,7 @@ FRESH_READER_TIMEOUT=${FM_STOCK_BASH_FRESH_READER_TIMEOUT:-30}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child]" >&2
+    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child]" >&2
     exit 2
   fi
   selected=$2
@@ -52,6 +53,7 @@ validate_timeout FM_STOCK_BASH_BEARINGS_OVERSIZED_TIMEOUT "$BEARINGS_OVERSIZED_T
 validate_timeout FM_STOCK_BASH_PUBLIC_FOLLOWUP_TIMEOUT "$PUBLIC_FOLLOWUP_TIMEOUT"
 validate_timeout FM_STOCK_BASH_WATCH_CHURN_TIMEOUT "$WATCH_CHURN_TIMEOUT"
 validate_timeout FM_STOCK_BASH_LEARNING_TIMEOUT "$LEARNING_TIMEOUT"
+validate_timeout FM_STOCK_BASH_RULE_REMINDER_TIMEOUT "$RULE_REMINDER_TIMEOUT"
 validate_timeout FM_STOCK_BASH_MERGE_TIMEOUT "$MERGE_TIMEOUT"
 validate_timeout FM_STOCK_BASH_LANDING_TIMEOUT "$LANDING_TIMEOUT"
 validate_timeout FM_STOCK_BASH_LANDING_SPEC_TIMEOUT "$LANDING_SPEC_TIMEOUT"
@@ -144,6 +146,8 @@ run_consumer watch-churn "watcher churn deferral" "$WATCH_CHURN_TIMEOUT" 1 \
 run_consumer learning "PR 18 learning-candidate NUL enumeration" "$LEARNING_TIMEOUT" 1 \
   env FM_LEARNING_TEST_ONLY=stock-bash-summary-enumeration \
   "$STOCK_BASH" "$ROOT/tests/fm-learning-candidate.test.sh"
+run_consumer rule-reminder "captured correction command reminder" "$RULE_REMINDER_TIMEOUT" 1 \
+  "$STOCK_BASH" "$ROOT/tests/fm-rule-guard.test.sh"
 # The watcher poll calls fm-landing-queue-sweep.sh and fm-landing-auto-land.sh.
 merge_assertions=23
 if [ "${FM_SKIP_TESTFARM:-}" = 1 ]; then

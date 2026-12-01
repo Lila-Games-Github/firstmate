@@ -31,6 +31,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -lc 'root=$(pwd -P) || exit 0; [ -x \"$root/bin/fm-rule-guard.sh\" ] || exit 0; exec \"$root/bin/fm-rule-guard.sh\" --claude'",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "Stop": [

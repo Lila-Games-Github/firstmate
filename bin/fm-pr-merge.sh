@@ -117,6 +117,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
 STATE="${FM_STATE_OVERRIDE:-$FM_HOME/state}"
+"$SCRIPT_DIR/fm-rule-guard.sh" --command fm-pr-merge.sh >&2 || true
 
 # shellcheck source=/dev/null
 . "$SCRIPT_DIR/fm-pr-lib.sh"
