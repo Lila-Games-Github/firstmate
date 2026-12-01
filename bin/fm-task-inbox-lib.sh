@@ -84,8 +84,12 @@ FM_TASK_INBOX_GRACE_DEFAULT=90
 FM_TASK_INBOX_RING_MAX_DEFAULT=3
 FM_TASK_INBOX_LOCK_WAIT_DEFAULT=5
 FM_TASK_INBOX_PROOF_WAIT_DEFAULT=2
+# Read by the sender and remote control scripts that source this library.
+# shellcheck disable=SC2034
 FM_TASK_INBOX_PROOF_ACK='fm-send-proof:v1:acknowledged'
+# shellcheck disable=SC2034
 FM_TASK_INBOX_PROOF_QUEUED='fm-send-proof:v1:queued'
+# shellcheck disable=SC2034
 FM_TASK_INBOX_PROOF_INVALID='fm-send-proof:v1:invalid'
 
 # Wait briefly for the worker's acknowledgement of this exact record.

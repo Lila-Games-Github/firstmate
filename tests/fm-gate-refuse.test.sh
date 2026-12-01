@@ -249,7 +249,8 @@ test_send_refuses_and_admits() {
   # no-regression.
   : > "$log"
   out=$(run_send "$NORMAL_CWD" "$home" "$fakebin" "$log" fm-lane-ok "hello captain"); rc=$?
-  expect_code 0 "$rc" "send: a normal session must still send"
+  expect_code 3 "$rc" "send: a normal session must still enqueue without acknowledgement"
+  assert_contains "$out" 'not-confirmed: steer is queued' "send: normal send reports missing proof"
   assert_not_contains "$out" "$ENV_MSG" "send: normal send must not print the gate refusal"
   assert_not_contains "$out" "$PATH_MSG" "send: normal send must not print the backstop refusal"
   [ "$(bash -c '. "$1"; fm_task_inbox_body "$2"' _ "$ROOT/bin/fm-task-inbox-lib.sh" \
