@@ -1504,8 +1504,15 @@ EOF
 }
 
 test_full_questions_and_backlog() {
-  local home
+  local home future_date today yesterday expired_date
   home=$(make_home full_page)
+  # Exercise tasks-axi's real date gate without a fixture that expires over time.
+  read -r future_date today yesterday < <(python3 - <<'PYDATES'
+import datetime as dt
+now = dt.date.today()
+print(now + dt.timedelta(days=1), now, now - dt.timedelta(days=1))
+PYDATES
+  )
   cat > "$home/data/captain-questions.md" <<'EOF'
 # Open questions
 
@@ -1523,7 +1530,7 @@ test_full_questions_and_backlog() {
 ## For Aleksandra
 - Is the copy approved?
 EOF
-  cat > "$home/data/backlog.md" <<'EOF'
+  cat > "$home/data/backlog.md" <<EOF
 ## In flight
 
 - [ ] alpha - Build widget (repo: widget) (kind: ship) (since 2026-10-21)
@@ -1532,7 +1539,7 @@ EOF
 - [ ] beta - Pick release (repo: widget) (kind: captain) (since 2026-10-21) (hold: choose release A or B) (hold-kind: captain)
   Release A is stable; B has the new screen.
 
-- [ ] delta - Ship patch (repo: widget) (kind: ship) (since 2026-10-21) (hold: waiting on store review) (hold-kind: external) (hold-until: 2026-12-01)
+- [ ] delta - Ship patch (repo: widget) (kind: ship) (since 2026-10-21) (hold: waiting on store review) (hold-kind: external) (hold-until: $future_date)
   Store review usually takes two days.
 
 - [ ] eps - Wait for art (repo: widget) (kind: captain) (since 2026-10-21) (hold: waiting on the art drop) (hold-kind: external)
@@ -1570,10 +1577,27 @@ EOF
   assert_contains "$(jq -r '.panels.full_backlog[5].title' "$home/state/crew-board.json")" \
     'waiting on store review' 'visible non-captain hold reason'
   assert_contains "$(jq -r '.panels.full_backlog[5].detail' "$home/state/crew-board.json")" \
-    'Held until: 2026-12-01' 'non-captain hold until-date'
+    "Held until: $future_date" 'non-captain hold until-date'
   assert_equals 'Queued' \
     "$(jq -r '.panels.full_backlog[7].title' "$home/state/crew-board.json")" 'queued section after holds'
   pass 'full questions and backlog parsers retain grouped entries, hold reasons, and notes'
+  for expired_date in "$today" "$yesterday"; do
+    FM_HOME="$home" FM_DATA_OVERRIDE="$home/data" "$ROOT/bin/fm-tasks-axi.sh" hold delta \
+      --reason 'waiting on store review' --kind external --until "$expired_date" >/dev/null \
+      || fail 'could not set an expired hold through tasks-axi'
+    run_board "$home" refresh >/dev/null || fail 'expired hold refresh failed'
+    assert_equals 9 "$(jq '.panels.full_backlog | length' "$home/state/crew-board.json")" 'expired hold preserves all groups and items'
+    assert_equals 'alpha,beta,delta,eps,gamma' \
+      "$(jq -r '[.panels.full_backlog[] | select(.status != "section") | .id | ltrimstr("  ")] | sort | join(",")' "$home/state/crew-board.json")" 'expired hold preserves every source record'
+    assert_equals 'alpha,delta' \
+      "$(jq -r '[.panels.full_backlog[:3][] | select(.status != "section") | .id | ltrimstr("  ")] | join(",")' "$home/state/crew-board.json")" 'hold is inactive on and after its until date'
+    assert_equals 'Held for the captain' \
+      "$(jq -r '.panels.full_backlog[3].title' "$home/state/crew-board.json")" 'captain group follows both active workers'
+    assert_equals 'Waiting on others' \
+      "$(jq -r '.panels.full_backlog[5].title' "$home/state/crew-board.json")" 'external group follows the captain group'
+    assert_equals eps "$(jq -r '.panels.full_backlog[6].id | ltrimstr("  ")' "$home/state/crew-board.json")" 'only the undated external hold remains held'
+  done
+  pass 'full backlog date gates: future holds wait; today and yesterday resume; all 5 source records remain in 9 panel rows'
 }
 
 test_backlog_counts_from_a_capped_listing() {
