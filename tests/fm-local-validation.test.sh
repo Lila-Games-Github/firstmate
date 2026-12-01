@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the local Addendum 4 check through its executable interface.
 set -eu
+# shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 validator="$ROOT/bin/fm-local-validation.py"
