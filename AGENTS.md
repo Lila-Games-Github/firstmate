@@ -632,6 +632,7 @@ These skills are not captain-invocable; load them only at their precise triggers
 - `review-lessons` - load during every `lessons-daily` check to recurate recurring review waste and escaped-defect prevention on the cheap routine-check lane.
 - `playbot-workspace-retirement` - load before inspecting whether a Playbot workspace can be retired or deleting one.
 - `one-way-gate` - load before requesting or recording a go for a store upload, release promotion, public post, or deletion.
+- `rule-tradeoffs` - load before filing or changing an operational rule, and when a returning signal may be related to a rule change.
 
 ## 14. Relay
 
