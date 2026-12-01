@@ -2,7 +2,7 @@
 name: captain-answer-basis
 description: >-
   Agent-only shape for captain questions, impossibility claims, and cross-checks.
-  Load before composing a captain-facing question or an answer that says something cannot be done.
+  Load before composing a captain-facing question, an answer that says something cannot be done, or a factual cross-check for the captain.
 user-invocable: false
 metadata:
   internal: true
