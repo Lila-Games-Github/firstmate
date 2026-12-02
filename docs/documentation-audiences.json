@@ -117,6 +117,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/request-intake/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/ahoy/SKILL.md",
       "audience": "agent-runtime"
     },

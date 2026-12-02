@@ -60,6 +60,7 @@ case "${0##*/}" in
   fm-farm-results.test.sh) key=farm-results; count=9 ;;
   fm-pr-wait.test.sh) key=pr-wait; count=1 ;;
   fm-fix-stage.test.sh) key=fix-stage; count=10 ;;
+  fm-request-intake.test.sh) key=request-intake; count=6 ;;
   fm-fresh-reader.test.sh) key=fresh-reader; count=1 ;;
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
@@ -104,6 +105,7 @@ SH
     fm-farm-results.test.sh \
     fm-pr-wait.test.sh \
     fm-fix-stage.test.sh \
+    fm-request-intake.test.sh \
     fm-fresh-reader.test.sh \
     fm-remote-landing.test.sh \
     fm-task-delivery.test.sh \
@@ -168,7 +170,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 25 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 26 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
