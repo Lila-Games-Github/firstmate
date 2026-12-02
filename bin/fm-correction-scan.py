@@ -6,7 +6,7 @@ Usage: fm-correction-scan.py --transcript PATH --state DIR [--since YYYY-MM-DD] 
 
 The input is Claude's local JSONL session transcript. A cursor is bound to its
 resolved path and inode, and advances only after all selected text is classified
-and recorded. The output is state/corrections.jsonl; nothing reads it at startup.
+and recorded. The output is state/corrections.jsonl; startup reads validity counts.
 The asynchronous Stop hook is the normal caller. Once a week, run hand-check
 against the current transcript and compare its 20 printed captain messages by
 source_id with corrections.jsonl to spot missed corrections.
@@ -29,7 +29,7 @@ MARKER = re.compile(r"^      ([0-9a-f]{8})\| ?(.*)$")
 
 
 def candidates(line):
-    """Return only human chat and attributed user review comments."""
+    """Return human chat, queued attachments, and attributed review comments."""
     row = json.loads(line)
     if row.get("type") != "user":
         return []
@@ -45,6 +45,13 @@ def candidates(line):
                              if isinstance(part, dict) and part.get("type") == "text")
             if text:
                 found.append(("chat", timestamp, text, row.get("uuid", "")))
+    attachment = row.get("attachment") or message.get("attachment")
+    if isinstance(attachment, dict) and isinstance(attachment.get("prompt"), str) \
+            and attachment["prompt"].strip():
+        prompt = attachment["prompt"]
+        source_id = (str(row["uuid"]) + ":attachment") if row.get("uuid") else \
+            hashlib.sha256((timestamp + prompt).encode()).hexdigest()
+        found.append(("queued-message", timestamp, prompt, source_id))
     if not isinstance(content, list):
         return found
     for part in content:
@@ -105,7 +112,7 @@ def classify(batch):
     for item in parsed:
         if not isinstance(item, dict) or type(item.get("id")) is not int \
                 or not 0 <= item["id"] < len(batch) \
-                or not isinstance(item.get("action"), str) \
+                or not isinstance(item.get("action"), str) or not item["action"].strip() \
                 or not isinstance(item.get("repeat_rule"), str):
             raise ValueError("invalid classifier item")
         answers[item["id"]] = item
