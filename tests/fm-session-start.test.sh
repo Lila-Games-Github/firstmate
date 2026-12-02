@@ -9,9 +9,8 @@
 #   - the lock-refusal read-only path: banner leads, every mutating step is
 #     skipped (including bootstrap's seven mutating sweeps, verified by their
 #     ABSENCE), the digest still completes
-#   - output section ordering: the safety preamble leads unchanged, live fleet
-#     state precedes the curated memory a truncated tail may take, and the
-#     read-once contract precedes both
+#   - output section ordering: the memory sheet and index lead the safety
+#     preamble; the read-once contract precedes fleet state and context
 #   - context-aware next-step guidance for read-only, AFK, X mode, and normal
 #     watcher ownership
 #   - status-tail bounding, default and FM_SESSION_START_STATUS_TAIL override
@@ -755,7 +754,7 @@ EOF
   assert_contains "$out" "- demo [no-mistakes] - a demo project (added 2026-07-01)" "digest did not print projects.md content"
 
   assert_contains "$out" "data/captain.md" "digest did not label the captain.md section"
-  assert_contains "$out" "data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)" \
+  assert_contains "$out" "data/captain-shared.md: primary-owned shared preferences; read-only in secondmate homes." \
     "digest did not label the shared captain section"
   assert_contains "$out" "data/captain-questions.md" \
     "digest did not label the absent captain-question register"
@@ -763,14 +762,13 @@ EOF
   assert_contains "$out" "data/secondmates.md" "digest did not label the secondmates.md section"
   assert_contains "$out" "data/learnings.md" "digest did not label the learnings.md section"
 
-# Exactly five context ABSENT markers (secondmates.md, captain-shared.md,
-  # captain-questions.md, learnings.md; backlog.md is covered by its own test) - and the
-  # present-but-empty captain.md must NOT print ABSENT.
+  # Legacy files are preserved and indexed, not dumped. The three absent
+  # context sources are the registry, question register, and backlog.
   absent_count=$(printf '%s\n' "$out" | grep -c '^ABSENT$')
-  [ "$absent_count" -eq 5 ] || fail "expected 5 ABSENT markers (secondmates.md, captain-shared.md, captain-questions.md, learnings.md, backlog.md), got $absent_count: $out"
-
-  cap_section=$(printf '%s\n' "$out" | awk '/^data\/captain\.md$/{flag=1;next}/^data\//{flag=0}flag')
-  assert_contains "$cap_section" "(present, empty)" "empty-but-present captain.md was not distinguished from ABSENT"
+  [ "$absent_count" -eq 3 ] || fail "expected 3 context ABSENT markers, got $absent_count: $out"
+  [ -f "$home/data/captain.md" ] && [ ! -s "$home/data/captain.md" ] \
+    || fail "startup changed the empty local preference file"
+  assert_contains "$out" 'WORKING_RULES_REVISION=pending-d4-v1' "missing placeholder sheet"
 
   pass "context digest distinguishes ABSENT, empty-but-present, and populated files"
 }
@@ -1070,14 +1068,16 @@ EOF
   # ahead of the curated memory a truncated tail is allowed to take.
   [ "$inventory_line" -lt "$context_line" ] \
     || fail "the live-task inventory was buried behind the curated memory files"
-  assert_contains "$out" "Captain memory that may be truncated away safely." \
-    "the ordering fixture did not actually print a memory file"
+  assert_not_contains "$out" "Captain memory that may be truncated away safely." \
+    "startup still dumps legacy preference content"
+  [ "$(printf '%s\n' "$out" | grep -n '^WORKING_RULES_REVISION=' | cut -d: -f1)" -lt "$lock_line" ] \
+    || fail "sheet did not precede lock and bootstrap"
 
   missing_line=$(printf '%s\n' "$out" | grep -n 'MISSING: node' | head -1 | cut -d: -f1)
   [ -n "$missing_line" ] || fail "MISSING diagnostic did not appear at all"
   [ "$missing_line" -lt "$fleet_line" ] || fail "actionable MISSING diagnostic was buried after the bulk fleet-state digest"
 
-  pass "digest sections are ordered safety-preamble first, live fleet state before curated memory"
+  pass "digest sections put the sheet before startup and keep fleet state before context"
 }
 
 # The contract has to survive tail truncation and stay honest once it precedes
@@ -2000,6 +2000,12 @@ $rec
 EOF
   make_fake_toolchain "$fakebin"
   make_fake_ps_claude "$fakebin"
+  # T6.1 control: an unapproved source cannot be mistaken for the sheet.
+  printf 'SYNTHETIC_UNAPPROVED_SHEET\n' > "$home/data/captain-shared.md"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-startup-memory.sh" emit)
+  assert_not_contains "$out" SYNTHETIC_UNAPPROVED_SHEET "known-bad approval control leaked"
+  printf '%s\n' '<!-- fm-working-rules revision=synthetic-timeout-v1 approved=2026-01-01 -->' \
+    'SYNTHETIC APPROVED SHEET' > "$home/data/captain-shared.md"
   make_hanging_tool "$fakebin" git
 
   mechanism=$(FM_TIMEOUT_MECHANISM_OVERRIDE=bash bash -c '. "$1"; fm_timeout_mechanism' \
@@ -2009,6 +2015,10 @@ EOF
   out=$(FM_TIMEOUT_MECHANISM_OVERRIDE=bash FM_SESSION_START_TIMEOUT=3 FM_STARTUP_NETWORK_TIMEOUT=2 \
     run_session_start "$home" "$root" "$fakebin:$BASE_PATH") || status=$?
 
+  assert_contains "$out" 'WORKING_RULES_REVISION=synthetic-timeout-v1' "T6.1 sheet lost before bootstrap timeout"
+  [ "$(printf '%s\n' "$out" | grep -n '^WORKING_RULES_REVISION=' | cut -d: -f1)" \
+    -lt "$(printf '%s\n' "$out" | grep -n 'STARTUP TRUNCATED - SESSION START HIT ITS' | cut -d: -f1)" ] \
+    || fail "T6.1 sheet did not precede truncation"
   expect_code 0 "$status" "a truncated session start must still exit 0 so the session can open"
   assert_contains "$out" "SESSION START - $home" "the truncated digest lost the output it had already produced"
   assert_contains "$out" "LOCK" "the truncated digest lost a stage that had completed"
@@ -2205,8 +2215,46 @@ EOF
   pass "--reemit reprints the digest without repeating startup's mutating sweeps and still drains queued wakes"
 }
 
+test_t62_compaction_replays_current_memory_and_holds_without_mutation() {
+  local rec root home fakebin out before after
+  rec=$(new_world sheet-compact)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_claude "$fakebin"
+  FM_FAKE_HARNESS_PID=$$ run_session_start "$home" "$root" "$fakebin:$BASE_PATH" >/dev/null
+  wait_for_network_stage "$home" "$root" || fail "initial startup worker did not complete"
+  printf 'manual\n' > "$home/config/backlog-backend"
+  printf '%s\n' '<!-- fm-working-rules revision=synthetic-current-v2 approved=2026-01-01 -->' \
+    'SYNTHETIC CURRENT SHEET' > "$home/data/captain-shared.md"
+  printf '%s\n' '# Synthetic open questions' '- CURRENT_SYNTHETIC_QUESTION' > "$home/data/captain-questions.md"
+  printf '%s\n' '# Backlog' '## Queued' '- CURRENT_SYNTHETIC_HOLD (hold: captain)' \
+    '## Done' '- ENDED_SYNTHETIC_HOLD (hold: captain)' > "$home/data/backlog.md"
+  before=$(find "$home" -type f -exec cksum {} \; | sort)
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_FAKE_HARNESS_PID=$$ PATH="$fakebin:$BASE_PATH" \
+    "$SESSION_START" --reemit --source compact)
+  after=$(find "$home" -type f -exec cksum {} \; | sort)
+  [ "$before" = "$after" ] || fail "T6.2 compaction changed durable state"
+  [ "$(printf '%s\n' "$out" | grep -c '^WORKING_RULES_REVISION=')" -eq 1 ] || fail "T6.2 sheet not emitted exactly once"
+  assert_contains "$out" 'WORKING_RULES_REVISION=synthetic-current-v2' "T6.2 stale sheet"
+  assert_contains "$out" CURRENT_SYNTHETIC_QUESTION "T6.2 current question omitted"
+  assert_contains "$out" CURRENT_SYNTHETIC_HOLD "T6.2 current hold omitted"
+  assert_not_contains "$out" ENDED_SYNTHETIC_HOLD "T6.2 ended hold resurrected"
+  assert_not_contains "$out" 'BOOTSTRAP' "T6.2 reran startup"
+  assert_not_contains "$out" 'WAKE QUEUE' "T6.2 drained wakes"
+  # The replay must reject an unsafe hold source, not claim a complete view.
+  mv "$home/data/captain-questions.md" "$home/questions-outside"
+  ln -s "$home/questions-outside" "$home/data/captain-questions.md"
+  out=$(FM_HOME="$home" FM_ROOT_OVERRIDE="$root" PATH="$fakebin:$BASE_PATH" \
+    "$SESSION_START" --reemit --source compact)
+  assert_contains "$out" 'HOLD VIEW INVALID' "T6.2 unsafe hold control accepted"
+  assert_not_contains "$out" CURRENT_SYNTHETIC_QUESTION "T6.2 followed unsafe hold source"
+  pass "T6.2 compaction emits current sheet and holds once, changes no durable state, rejects unsafe holds"
+}
+
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact() {
-  local rec root home fakebin startup compact_equal compact_first compact_second clear_out resume_out reset_out baseline baseline_after expected_hash refresh_line bootstrap_line
+  local rec root home fakebin startup compact_equal compact_first compact_second clear_out resume_out reset_out baseline baseline_after expected_hash refresh_line holds_line
   rec=$(new_world agents-refresh)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -2248,9 +2296,10 @@ EOF
   assert_contains "$compact_first" "FIRSTMATE_TEST_INSTRUCTION=updated" \
     "a drifted Pi compact did not emit the complete current AGENTS content"
   refresh_line=$(printf '%s\n' "$compact_first" | grep -n '^CURRENT AGENTS.md - INSTRUCTION REFRESH$' | head -1 | cut -d: -f1)
-  bootstrap_line=$(printf '%s\n' "$compact_first" | grep -n '^BOOTSTRAP$' | head -1 | cut -d: -f1)
-  [ -n "$refresh_line" ] && [ -n "$bootstrap_line" ] && [ "$refresh_line" -lt "$bootstrap_line" ] \
-    || fail "replacement instructions were not emitted before the bulky digest"
+  holds_line=$(printf '%s\n' "$compact_first" | grep -n '^CURRENT HOLDS (read-only)$' | head -1 | cut -d: -f1)
+  [ -n "$refresh_line" ] && [ -n "$holds_line" ] && [ "$refresh_line" -lt "$holds_line" ] \
+    || fail "replacement instructions were not emitted before the current holds"
+  assert_not_contains "$compact_first" 'BOOTSTRAP' "instruction refresh repeated startup sweeps"
   [ "$(cat "$home/state/.session-start-agents-baseline")" = "$baseline" ] \
     || fail "a drifted compact rebased the original-session baseline"
 
@@ -2315,7 +2364,7 @@ EOF
   kill "$holder_pid" 2>/dev/null || true
   wait "$holder_pid" 2>/dev/null || true
 
-  assert_contains "$out" "READ-ONLY SESSION" "competing live lock owner did not force read-only mode"
+  assert_contains "$out" "Read-only compaction replay" "compact did not use its read-only route"
   assert_contains "$out" "READ_ONLY_AGENTS=current" \
     "read-only compact trusted another session's equal baseline"
   [ "$(cat "$home/state/.session-start-agents-baseline")" = "$baseline_before" ] \
@@ -2890,6 +2939,11 @@ EOF
   pass "session start rejects Pi loaded markers from previous sessions"
 }
 
+if [ "${FM_SESSION_START_TEST_ONLY:-}" = sheet-delivery ]; then
+  test_runtime_bound_truncates_loudly_and_exits_zero
+  test_t62_compaction_replays_current_memory_and_holds_without_mutation
+  exit 0
+fi
 if [ "${FM_SESSION_START_TEST_ONLY:-}" = owner-authority ]; then
   test_owner_authority_reloads_on_compaction
   exit 0
@@ -2955,6 +3009,7 @@ test_portable_timeout_escalates_term_resistant_process
 test_runtime_bound_leaves_a_healthy_digest_untouched
 test_runtime_bound_leaves_harness_ancestry_headroom
 test_reemit_skips_startup_sweeps_but_keeps_the_wake_drain
+test_t62_compaction_replays_current_memory_and_holds_without_mutation
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact
 test_read_only_pi_compact_refreshes_against_its_own_session_identity
 test_codex_unreachable_reset_sources_do_not_claim_instruction_refresh
