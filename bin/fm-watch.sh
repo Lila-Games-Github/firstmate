@@ -2315,6 +2315,21 @@ while :; do
     triage_log "tracked waiting deadlines could not be read; ordinary event delivery continues"
   fi
 
+  # Timed backlog holds need a clock even after their worker endpoint retires.
+  # This common path covers every harness/backend; scan only emits WP1 review
+  # rows, and never executes work or treats owner silence as approval.
+  if [ "$(age_of "$STATE/.last-hold-clock-scan")" -ge "${FM_HOLD_SCAN_SECS:-60}" ]; then
+    hold_clock_out=
+    if hold_clock_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+      "$SCRIPT_DIR/fm-captain-hold.sh" scan 2>&1); then
+      touch "$STATE/.last-hold-clock-scan"
+      if [ -n "$hold_clock_out" ]; then wake "$hold_clock_out"; fi
+    else
+      triage_log "hold clock scan failed: $hold_clock_out"
+      wake "check: hold clock scan failed; inspect timed holds"
+    fi
+  fi
+
   # A live secondmate endpoint does not prove that its own wake loop is alive.
   # Observe the foreign queue before the rest of this cycle so an aged row wakes
   # the parent without consuming or rewriting the receiving home's record.
