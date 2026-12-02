@@ -591,6 +591,14 @@
     {
       "path": "tests/fixtures/fm-brief/ship-no-mistakes.md",
       "audience": "maintainer-verification"
+    },
+    {
+      "path": "docs/pr-merge-decisions.md",
+      "audience": "operator-current"
+    },
+    {
+      "path": "docs/examples/pr-merge-policy.json",
+      "audience": "operator-example"
     }
   ]
 }
