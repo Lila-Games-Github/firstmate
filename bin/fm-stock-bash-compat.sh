@@ -33,7 +33,7 @@ FIX_STAGE_TIMEOUT=${FM_STOCK_BASH_FIX_STAGE_TIMEOUT:-90}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage]" >&2
+    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|owner-authority]" >&2
     exit 2
   fi
   selected=$2
@@ -186,6 +186,9 @@ remote_landing_assertions=14
 [ "${FM_SKIP_TESTFARM:-}" != 1 ] || remote_landing_assertions=11
 run_consumer pr-wait "PR wait deadline and one-rerun observer" "$PR_WAIT_TIMEOUT" 1 \
   "$STOCK_BASH" "$ROOT/tests/fm-pr-wait.test.sh"
+run_consumer owner-authority "authority CLI through session-start compaction" "$FRESH_READER_TIMEOUT" 1 \
+  env FM_SESSION_START_TEST_ONLY=owner-authority \
+  "$STOCK_BASH" "$ROOT/tests/fm-session-start.test.sh"
 run_consumer fresh-reader "fresh-reader pre-send model contract" "$FRESH_READER_TIMEOUT" 1 \
   "$STOCK_BASH" "$ROOT/tests/fm-fresh-reader.test.sh"
 run_consumer remote-landing "remote branch import and workstation landing" "$MERGE_TIMEOUT" "$remote_landing_assertions" \

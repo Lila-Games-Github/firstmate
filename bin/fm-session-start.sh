@@ -56,6 +56,7 @@
 #   7. network checks - the result of the deferred network stage started back at
 #                       step 1, harvested WITHOUT waiting for it.
 #   8. context digest - data/projects.md, data/secondmates.md, data/captain.md,
+#                       the original-source authority view from fm-owner-authority.py,
 #                       data/captain-shared.md, data/captain-questions.md,
 #                       data/learnings.md: read-only, always safe, always runs.
 #   9. closing reminder - prints the context-specific watcher next step; this
@@ -971,6 +972,10 @@ section "CONTEXT"
 print_file_or_absent "$DATA/projects.md" "data/projects.md"
 print_file_or_absent "$DATA/secondmates.md" "data/secondmates.md"
 print_file_or_absent "$DATA/captain.md" "data/captain.md"
+subsection "Explicit owner authority (bin/fm-owner-authority.py)"
+if ! "$SCRIPT_DIR/fm-owner-authority.py" --data "$DATA" render 2>&1; then
+  printf 'OWNER AUTHORITY INVALID: do not rely on a summary or infer a grant; repair the reported source evidence.\n'
+fi
 print_file_or_absent "$DATA/captain-shared.md" "data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)"
 print_file_or_absent "$DATA/captain-questions.md" "data/captain-questions.md"
 print_file_or_absent "$DATA/learnings.md" "data/learnings.md"

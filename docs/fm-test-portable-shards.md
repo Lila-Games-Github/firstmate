@@ -9,6 +9,7 @@ Balance hints come from serial runs of the real lanes on `ubuntu-latest`.
 The concurrent isolation proof in [fm-test-isolation-proof.md](fm-test-isolation-proof.md) establishes concurrency safety, not serial CI duration.
 Local timings are not interchangeable with CI timings: platform and machine load can affect each script differently and change their relative weights.
 The new `tests/fm-one-way-gate.test.sh` has a provisional 1,893 ms serial hint from `bin/fm-test-run.sh tests/fm-one-way-gate.test.sh` on 2026-11-30; replace it with the first green CI artifact's measurement.
+The new `tests/fm-owner-authority.test.sh` has a provisional 2,057 ms local serial hint from `bin/fm-test-run.sh tests/fm-owner-authority.test.sh` on 2026-12-02; replace it with the first green CI artifact's measurement.
 
 The retained parallel hints are the slowest successful completed `duration_ms` for each script across seven fork CI runs on 2026-09-28.
 The real lanes executed serially on `ubuntu-latest`; the six complete pairs supply all 24 candidates, and completed `FM_TEST_END` log records supplement the one cancelled lane that produced no artifact.
