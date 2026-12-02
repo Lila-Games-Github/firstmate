@@ -33,7 +33,7 @@ FIX_STAGE_TIMEOUT=${FM_STOCK_BASH_FIX_STAGE_TIMEOUT:-90}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage]" >&2
+    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage]" >&2
     exit 2
   fi
   selected=$2
@@ -150,6 +150,9 @@ run_consumer learning "PR 18 learning-candidate NUL enumeration" "$LEARNING_TIME
   "$STOCK_BASH" "$ROOT/tests/fm-learning-candidate.test.sh"
 run_consumer rule-reminder "captured correction command reminder" "$RULE_REMINDER_TIMEOUT" 1 \
   "$STOCK_BASH" "$ROOT/tests/fm-rule-guard.test.sh"
+run_consumer startup-rule-reminder "startup correction reminder counters" "$RULE_REMINDER_TIMEOUT" 1 \
+  env FM_SESSION_START_TEST_ONLY=correction-reminder \
+  "$STOCK_BASH" "$ROOT/tests/fm-session-start.test.sh"
 # The watcher poll calls fm-landing-queue-sweep.sh and fm-landing-auto-land.sh.
 merge_assertions=23
 if [ "${FM_SKIP_TESTFARM:-}" = 1 ]; then

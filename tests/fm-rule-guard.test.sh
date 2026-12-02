@@ -16,7 +16,7 @@ cat > "$TMP/state/corrections.jsonl" <<'JSON'
 {"source_id":"merge-2","quote":"Read every green check.","action":"merge","repeat_rule":""}
 {"source_id":"merge-3","quote":"Confirm the merged state.","action":"merge","repeat_rule":""}
 JSON
-test "$("$ROOT/bin/fm-rule-guard.sh" --validate)" = records=6
+test "$("$ROOT/bin/fm-rule-guard.sh" --validate)" = 'records=6 checked=6 invalid=0'
 out=$("$ROOT/bin/fm-rule-guard.sh" --command 'gh-axi pr merge 42')
 test "$out" = $'Correction for merge: Confirm the merged state.\nCorrection for merge: Read every green check.'
 test -z "$("$ROOT/bin/fm-rule-guard.sh" --command 'gh-axi pr merge 42')"
@@ -60,6 +60,23 @@ if "$ROOT/bin/fm-rule-guard.sh" --validate > "$TMP/bad.out" 2> "$TMP/bad.err"; t
   echo 'expected malformed capture rejection' >&2
   exit 1
 fi
-grep -q 'line 7: invalid JSON' "$TMP/bad.err"
+test "$(cat "$TMP/bad.out")" = 'records=6 checked=7 invalid=1'
+printf '%s\n' '{"source_id":"empty","quote":"bad","action":"  "}' >> "$TMP/state/corrections.jsonl"
+"$ROOT/bin/fm-rule-guard.sh" --startup-stats --advance-start > "$TMP/first-start.out"
+grep -Eq '^correction reminders: checked=8 invalid=2 matched=[0-9]+ shown=[0-9]+ since last start$' "$TMP/first-start.out"
+rm -f "$TMP/state/.correction-reminders.json"
+out=$("$ROOT/bin/fm-rule-guard.sh" --command 'gh pr merge 42')
+test "$out" = $'Correction for merge: Confirm the merged state.\nCorrection for merge: Read every green check.'
+test "$("$ROOT/bin/fm-rule-guard.sh" --startup-stats)" = \
+  'correction reminders: checked=8 invalid=2 matched=3 shown=2 since last start'
+test "$("$ROOT/bin/fm-rule-guard.sh" --startup-stats)" = \
+  'correction reminders: checked=8 invalid=2 matched=3 shown=2 since last start'
+test "$("$ROOT/bin/fm-rule-guard.sh" --startup-stats --advance-start)" = \
+  'correction reminders: checked=8 invalid=2 matched=3 shown=2 since last start'
+test "$("$ROOT/bin/fm-rule-guard.sh" --startup-stats --advance-start)" = \
+  'correction reminders: checked=8 invalid=2 matched=0 shown=0 since last start'
+mv "$TMP/state/corrections.jsonl" "$TMP/state/corrections.saved"
+mkdir "$TMP/state/corrections.jsonl"
 test -z "$("$ROOT/bin/fm-rule-guard.sh" --command 'gh pr merge 42')"
-echo 'ok - reminder guard matches three real entrypoints, skips unrelated commands, rate-limits, and rejects malformed capture data'
+grep -q 'correction reminder unavailable:' "$TMP/state/correction-reminder-errors.log"
+echo 'ok - reminder guard retains valid rows, counts bad rows and emissions, and logs unreadable input'
