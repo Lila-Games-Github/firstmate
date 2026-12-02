@@ -384,7 +384,7 @@ family_for_basename() {
       printf '%s\n' backend-dispatch
       ;;
     fm-check-unregister.test.sh|fm-landing-queue.test.sh|fm-merge-local.test.sh|fm-pr-check-security.test.sh|\
-    fm-pr-fork-sync-proof.test.sh|fm-pr-merge.test.sh|\
+    fm-pr-fork-sync-proof.test.sh|fm-pr-merge.test.sh|fm-pr-decide.test.sh|\
     fm-pr-reviewers.test.sh|fm-pr-state.test.sh|\
     fm-review-diff.test.sh|fm-routing-ledger.test.sh|fm-teardown.test.sh|fm-x-mode.test.sh)
       printf '%s\n' pr-forge
@@ -786,6 +786,7 @@ tests/fm-pi-primary-live-e2e.test.sh 47
 tests/fm-pi-watch-extension.test.sh 50637
 tests/fm-pi-windows-shell-invocation.test.sh 5121
 tests/fm-pr-check-security.test.sh 226546
+tests/fm-pr-decide.test.sh 8505
 tests/fm-pr-wait.test.sh 600
 tests/fm-pr-reviewers.test.sh 273
 tests/fm-pr-state-live-e2e.test.sh 45
@@ -810,6 +811,7 @@ tests/fm-remote-secondmate-lifecycle-e2e.test.sh 241208
 tests/fm-remote-secondmate-parent-binding.test.sh 32176
 tests/fm-remote-secondmate-trace-context.test.sh 59689
 tests/fm-remote-transport-lanes.test.sh 62635
+tests/fm-request-intake.test.sh 14284
 tests/fm-rovo-harness.test.sh 14322
 tests/fm-rovo-signals-live-e2e.test.sh 48
 tests/fm-secondmate-harness.test.sh 163801

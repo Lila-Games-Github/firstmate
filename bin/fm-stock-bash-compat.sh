@@ -30,10 +30,11 @@ FARM_RESULTS_TIMEOUT=${FM_STOCK_BASH_FARM_RESULTS_TIMEOUT:-90}
 PR_WAIT_TIMEOUT=${FM_STOCK_BASH_PR_WAIT_TIMEOUT:-30}
 FRESH_READER_TIMEOUT=${FM_STOCK_BASH_FRESH_READER_TIMEOUT:-30}
 FIX_STAGE_TIMEOUT=${FM_STOCK_BASH_FIX_STAGE_TIMEOUT:-90}
+REQUEST_INTAKE_TIMEOUT=${FM_STOCK_BASH_REQUEST_INTAKE_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|owner-authority]" >&2
+    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority]" >&2
     exit 2
   fi
   selected=$2
@@ -66,6 +67,7 @@ validate_timeout FM_STOCK_BASH_FARM_RESULTS_TIMEOUT "$FARM_RESULTS_TIMEOUT"
 validate_timeout FM_STOCK_BASH_PR_WAIT_TIMEOUT "$PR_WAIT_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FRESH_READER_TIMEOUT "$FRESH_READER_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FIX_STAGE_TIMEOUT "$FIX_STAGE_TIMEOUT"
+validate_timeout FM_STOCK_BASH_REQUEST_INTAKE_TIMEOUT "$REQUEST_INTAKE_TIMEOUT"
 
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$ROOT/bin/fm-timeout-lib.sh"
@@ -176,6 +178,9 @@ run_consumer teardown-farm "teardown testfarm request ownership" "$TEARDOWN_FARM
   "$STOCK_BASH" "$ROOT/tests/fm-teardown.test.sh"
 run_consumer merge "PR 19 local-merge branch resolution" "$MERGE_TIMEOUT" "$merge_assertions" \
   "$STOCK_BASH" "$ROOT/tests/fm-merge-local.test.sh"
+run_consumer pr-decide "guarded PR decision and single-use merge receipt" "$MERGE_TIMEOUT" 12 \
+  env BASH_ENV= FM_DECIDE_TEST_BASH="$STOCK_BASH" \
+  "$STOCK_BASH" "$ROOT/tests/fm-pr-decide.test.sh"
 run_consumer landing-conflicts "post-landing trial merge notification" "$MERGE_TIMEOUT" 4 \
   "$STOCK_BASH" "$ROOT/tests/fm-landing-conflicts.test.sh"
 run_consumer doorbell "worker gate and job doorbells" "$DOORBELL_TIMEOUT" 5 \
@@ -203,6 +208,9 @@ run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$M
 # Covers watcher scan/surface, PR and merge boundaries, and board projection.
 run_consumer fix-stage "per-fix stage boundaries and consumers" "$FIX_STAGE_TIMEOUT" 10 \
   "$STOCK_BASH" "$ROOT/tests/fm-fix-stage.test.sh"
+# Intake calls the existing home-addressed backlog and captain-hold shells.
+run_consumer request-intake "multi-action request backlog and hold entrypoints" "$REQUEST_INTAKE_TIMEOUT" 6 \
+  env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-request-intake.test.sh"
 [ "$ran_consumer" -eq 1 ] || {
   echo "::error::unknown stock Bash consumer: $selected" >&2
   exit 2

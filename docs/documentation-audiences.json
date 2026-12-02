@@ -117,6 +117,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/request-intake/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/ahoy/SKILL.md",
       "audience": "agent-runtime"
     },
@@ -595,6 +599,14 @@
     {
       "path": "tests/fixtures/fm-brief/ship-no-mistakes.md",
       "audience": "maintainer-verification"
+    },
+    {
+      "path": "docs/pr-merge-decisions.md",
+      "audience": "operator-current"
+    },
+    {
+      "path": "docs/examples/pr-merge-policy.json",
+      "audience": "operator-example"
     },
     {
       "path": "docs/verification/owner-authority.md",
