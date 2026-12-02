@@ -42,7 +42,9 @@ An `outcome` record has the following fields.
 
 Only the latest outcome for an exact row identity supplies its acknowledgement disposition.
 Waiting suppression uses the latest outcome for a structured subject, so a later `done` or `stale` ends that wait.
-It requires identical facts and an unexpired next check; legacy rows never gain suppression from inferred facts.
+Before the next check, suppression requires identical facts; legacy rows never gain suppression from inferred facts.
+After a change or deadline, the resumption receipt bounds repeat delivery until a new outcome is recorded.
+The watcher checks deadlines independently of producer output and the ordinary custom-check cadence.
 Elapsed time authorizes reevaluation only, never a merge, upload, deletion, or approval.
 
 A `resume` record contains `outcome_id`, `facts`, `reason` (`changed` or `due`), and `recorded_at` in addition to version and type.

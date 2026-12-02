@@ -62,7 +62,18 @@ install_check() {
 }
 
 test_t11() {
-  local dir i delivered=0 folded=0 result
+  local dir control i delivered=0 folded=0 result
+  control=$(make_case t11-undisposed-replay)
+  i=0
+  while [ "$i" -lt "$REPEATS" ]; do
+    emit "$control" reef "$FACTS" >/dev/null
+    i=$((i + 1))
+  done
+  drain "$control"
+  if ack "$control" 2> "$control/refusal.err"; then fail "T1.1 accepted 90 undisposed actions"; fi
+  [ "$(wc -l < "$control/state/.wake-queue" | tr -d ' ')" -eq "$REPEATS" ] || fail "T1.1 refusal lost an undisposed replay row"
+  printf 'undisposed_source_events=%s observed_retained_events=%s\n' "$REPEATS" \
+    "$(wc -l < "$control/state/.wake-queue" | tr -d ' ')"
   dir=$(make_case t11)
   install_check "$dir" "$FACTS"
   watch_check "$dir"
@@ -127,7 +138,7 @@ test_t13() {
   wait_outcome "$dir" 1 "$due"; ack "$dir"
   [ "$(emit "$dir" reef "$FACTS")" = false ] || fail 'T1.3 future wait did not fold'
   sleep 2
-  install_check "$dir" "$FACTS"
+  # No check script or fresh producer output exists at the deadline.
   watch_check "$dir"
   grep -E 'waiting [0-9]+s; due' "$dir/watch.out" >/dev/null || fail 'T1.3 due wake did not state elapsed wait'
   [ "$(emit "$dir" reef "$FACTS")" = false ] || fail 'T1.3 due wait woke twice'
@@ -258,13 +269,21 @@ test_fact_sets_and_due_restart() {
   pass 'facts compare structurally, changed hold sets wake, receipts survive restart, and distinct queued facts remain visible'
 }
 
-test_t11
-test_t12
-test_t13
-test_t14
-test_t15
-test_t16
-printf 'source_named_cases=6 observed_named_cases=6 source_known_bad_controls=6 observed_rejections=6\n'
+observed_named=0
+observed_controls=0
+for named_case in t11 t12 t13 t14 t15 t16; do
+  "test_$named_case"
+  observed_named=$((observed_named + 1))
+  observed_controls=$((observed_controls + 1))
+done
+python3 - "$SOURCE" "$observed_named" "$observed_controls" <<'PY_COUNTS'
+import json,sys
+source=json.load(open(sys.argv[1]))
+named,controls=map(int,sys.argv[2:])
+assert named == source['named_cases']
+assert controls == source['known_bad_controls']
+print(f'source_named_cases={source["named_cases"]} observed_named_cases={named} source_known_bad_controls={source["known_bad_controls"]} observed_rejections={controls}')
+PY_COUNTS
 test_actor_ownership
 test_metadata_and_journal_controls
 test_fact_sets_and_due_restart

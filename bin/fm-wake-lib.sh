@@ -1967,10 +1967,38 @@ fm_wake_clean_field() {
   LC_ALL=C tr '\t\r\n' '   '
 }
 
+# FM_WAKE_ENQUEUED tells a producer whether a tracked wait folded its append;
+# only a true value permits emitting that append's wake reason.
 fm_wake_append() {
   local status=0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
   fm_wake_append_locked "$@" || status=$?
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  return "$status"
+}
+
+# Resume expired waits independently of producer/check cadence. Uses the same
+# append lock and resumption receipt as repeat producers; a crash can duplicate
+# delivery, never suppress a wake whose queue append did not finish.
+fm_wake_resume_due() {
+  local due id subject facts status=0
+  FM_WAKE_RESUMED_REASON=
+  [ -s "$STATE/wake-outcomes.jsonl" ] || return 0
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  due=$(python3 "$FM_WAKE_LIB_DIR/fm-wake-outcome.py" --state "$STATE" --queue "$FM_WAKE_QUEUE" due) || {
+    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+    return 1
+  }
+  while IFS=$'\t' read -r id subject facts; do
+    [ -n "$id" ] || continue
+    if ! fm_wake_append_locked check "waiting:$id" "check: tracked wait $subject" "$subject" "$facts"; then
+      status=1
+      break
+    fi
+    if [ "$FM_WAKE_ENQUEUED" = true ]; then FM_WAKE_RESUMED_REASON=$FM_WAKE_ENQUEUED_PAYLOAD; fi
+  done <<EOF
+$due
+EOF
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   return "$status"
 }

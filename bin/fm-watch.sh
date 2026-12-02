@@ -2307,6 +2307,14 @@ while :; do
   # No conversation scraping; unresolved records are never silently expired.
   fm_pending_reply_tick "$STATE" || true
 
+  # A persisted next-check deadline remains meaningful if its producer has no
+  # fresh output, or the ordinary slow-check cadence has not arrived yet.
+  if fm_wake_resume_due; then
+    [ -z "$FM_WAKE_RESUMED_REASON" ] || wake "$FM_WAKE_RESUMED_REASON"
+  else
+    triage_log "tracked waiting deadlines could not be read; ordinary event delivery continues"
+  fi
+
   # A live secondmate endpoint does not prove that its own wake loop is alive.
   # Observe the foreign queue before the rest of this cycle so an aged row wakes
   # the parent without consuming or rewriting the receiving home's record.

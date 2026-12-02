@@ -258,6 +258,7 @@ def main():
     p.add_argument('content')
     sub.add_parser('refresh')
     sub.add_parser('validate')
+    sub.add_parser('due')
     args = parser.parse_args()
     if args.command == 'record':
         record(args)
@@ -288,6 +289,16 @@ def main():
     elif args.command == 'validate':
         records = journal(args.state)
         print(f'records={len(records)} outcomes={sum(r["type"] == "outcome" for r in records)} resumes={sum(r["type"] == "resume" for r in records)}')
+    elif args.command == 'due':
+        records = journal(args.state)
+        latest = {r['subject']: r for r in records if r['type'] == 'outcome'}
+        now = int(time.time())
+        for subject, wait in latest.items():
+            if wait['disposition'] != 'waiting' or now < wait['next_check']:
+                continue
+            _, reason, folded = plan(records, subject, wait['facts'], now)
+            if reason == 'due' and not folded:
+                print(wait['id'] + '\t' + subject + '\t' + encode(wait['facts']))
     return 0
 
 
