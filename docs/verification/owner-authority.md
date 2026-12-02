@@ -12,13 +12,15 @@ bin/fm-test-run.sh tests/fm-owner-authority.test.sh
 The saved source's declared counts and the CLI's observed counts agree:
 
 ```text
-source_rows=14 original_messages=10 records=10 original_sources=10 ended_exceptions=1
-known_bad_rejections=18
+source_rows=15 original_messages=11 records=11 original_sources=11 ended_exceptions=1
+known_bad_rejections=32
 ```
 
 The checks exercise separate fixing and merging actions, multiple people, partial overlap by branch and PR, out-of-order intake resolved by original message time, delayed applicability, a one-day deferral, a one-event waiver, and a scoped standing refinement.
 Each of T3.1-T3.4 includes a rejected known-bad evidence or source claim.
-Additional controls reject altered words, invented source times, record-id expansion, missing transcript references, summaries, worker output, unsupported queued attachments, changed source bytes, incomplete queries, early event fulfillment, and ending a standing record through the exception endpoint.
+Additional controls reject altered words, invented source times, record-id expansion, missing transcript references, summaries, worker output, unverified queued attachments, changed source bytes, incomplete queries, early event fulfillment, and ending a standing record through the exception endpoint.
+The queued-message case records an exact multiline prompt from an attachment row with explicit human origin and `humanTurn=true`, then proves its timestamp and raw-row hash survive storage and validation.
+Negative entrypoint cases reject nonhuman origins, absent, false, or nonboolean `humanTurn`, the wrong attachment type, and missing or nontext prompts.
 The optional `FM_OWNER_AUTHORITY_EVIDENCE_DIR` test setting retains the generated source, declared counts, store, and observed count receipt for independent inspection.
 
 The startup integration executes the real authority writer and then the real session-start compaction entrypoint against that persisted store:
@@ -41,5 +43,5 @@ The local result above establishes the system-Bash path; a passing hosted result
 
 The common session-start composition is independent of the primary harness and runtime backend.
 The existing session-start suite covers reemit behavior, startup mutation-sweep suppression, and supported native source routing; the new authority case verifies original words and transcript reference are emitted from disk and invalid provenance appears inside the digest.
-The original-message intake currently accepts the explicit human-chat JSONL shape documented in the CLI header.
-Other transcript shapes and queued attachment copies require a verified original-message adapter before they can create authority; correction classification is not such an adapter.
+The original-message intake accepts the explicit human-chat and verified queued-command JSONL shapes documented in the CLI header.
+Other transcript shapes and unverified queued attachment copies cannot create authority; correction classification is not an original-message adapter.

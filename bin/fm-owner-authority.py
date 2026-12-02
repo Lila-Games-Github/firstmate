@@ -16,12 +16,12 @@ Readers never create files. Corrupt or unverifiable stores fail closed.
 A proposal requires id, quote, source, scope, action, owner, effect, condition,
 and end, with optional starts_at. source has transcript (absolute JSONL path),
 line (1-based), kind=chat.
-The referenced row must be type=user, origin.kind=human, not a summary or meta
-message; its string/text-block content must equal quote. Its timestamp supplies
-message_time; the persisted source also binds the raw row's SHA256. No memory,
-summary, classifier result, worker report, or agent-written time grants authority.
-Queued attachments are deliberately unsupported here until their owner identity
-is verified by the correction-scan owner; use the delivered original human row.
+The referenced row must be an original human user message, or a type=attachment
+row with attachment.type=queued_command, origin.kind=human, and humanTurn=true.
+Neither may be a summary or meta message. User content or attachment.prompt
+must equal quote exactly. The row's timestamp supplies message_time; the
+persisted source also binds the raw row's SHA256. No memory, summary,
+classifier result, worker report, or agent-written time grants authority.
 
 scope has project, people, prs, branches, each a nonempty list of literal IDs or
 ["*"]. action is one literal action (fix-branch and merge-pr are distinct).
@@ -93,7 +93,7 @@ def now():
 def original(source, quote, stored):
     expected = {"transcript", "line", "kind"} | ({"sha256"} if stored else set())
     keys(source, expected, "source")
-    require(source["kind"] == "chat", "source must be an original human chat, not a summary or attachment")
+    require(source["kind"] == "chat", "source must be an original human chat")
     path = Path(string(source["transcript"], "transcript reference"))
     require(path.is_absolute(), "transcript reference must be absolute")
     require(type(source["line"]) is int and source["line"] > 0, "invalid transcript line")
@@ -105,17 +105,26 @@ def original(source, quote, stored):
                 break
     require(raw is not None, "transcript line absent")
     row = json.loads(raw)
-    require(isinstance(row, dict) and row.get("type") == "user"
-            and isinstance(row.get("origin"), dict) and row["origin"].get("kind") == "human"
+    require(isinstance(row, dict) and isinstance(row.get("origin"), dict)
+            and row["origin"].get("kind") == "human"
             and not row.get("isMeta") and not row.get("isCompactSummary"),
             "source is not an original human message")
-    message = row.get("message")
-    require(isinstance(message, dict), "source message must be an object")
-    content = message.get("content")
-    if isinstance(content, list):
-        require(all(isinstance(part, dict) and part.get("type") == "text" for part in content),
-                "source contains non-human/tool content")
-        content = "\n".join(part.get("text", "") for part in content)
+    if row.get("type") == "user":
+        message = row.get("message")
+        require(isinstance(message, dict), "source message must be an object")
+        content = message.get("content")
+        if isinstance(content, list):
+            require(all(isinstance(part, dict) and part.get("type") == "text" for part in content),
+                    "source contains non-human/tool content")
+            content = "\n".join(part.get("text", "") for part in content)
+    elif row.get("type") == "attachment":
+        require(row.get("humanTurn") is True, "queued source needs a verified human turn")
+        attachment = row.get("attachment")
+        require(isinstance(attachment, dict) and attachment.get("type") == "queued_command",
+                "source is not a queued human command")
+        content = attachment.get("prompt")
+    else:
+        raise ValueError("source is not an original human message")
     require(isinstance(content, str) and content == string(quote, "owner words"),
             "owner words do not match original transcript")
     stamp = row.get("timestamp")

@@ -6,6 +6,7 @@ set -eu
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 python3 - "$ROOT" <<'PY'
 import copy
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -45,8 +46,13 @@ rows += [
     {'type':'user','origin':{'kind':'human'},'isCompactSummary':True,
      'timestamp':'2036-04-01T15:03:00Z','message':{'content':'Compacted owner instructions'}},
 ]
+queued_prompt = '  Queue this exact instruction.\nKeep the second line.  '
+queued_row = {'type':'attachment','origin':{'kind':'human'},'humanTurn':True,
+              'uuid':'queued-human-1','timestamp':'2036-04-01T15:04:00Z',
+              'attachment':{'type':'queued_command','prompt':queued_prompt}}
+rows.append(queued_row)
 source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
-expected = {'source_rows':14, 'original_messages':10, 'records':10, 'original_sources':10,
+expected = {'source_rows':15, 'original_messages':11, 'records':11, 'original_sources':11,
             'ended_exceptions':1}
 (work / 'expected-counts.json').write_text(json.dumps(expected, indent=2)+'\n')
 bad_count = 0
@@ -181,13 +187,73 @@ valid_source=source.read_text(); source.write_text(valid_source.replace(messages
 call('validate',bad=True); source.write_text(valid_source)
 print('ok - public reader rejects incomplete scope and invalid/changed original evidence')
 
+# WP3b: record the exact queued prompt through the public CLI, then verify
+# original time, stable line/hash binding, and fail-closed identity controls.
+queued = proposal(1,'queued-human',action='send')
+queued['quote'] = queued_prompt
+queued['source']['line'] = 15
+record(queued)
+recorded = lookup(action='send',at='2036-04-01T15:05:00Z')
+assert recorded['record']['quote'] == queued_prompt, recorded
+assert recorded['record']['message_time'] == queued_row['timestamp'], recorded
+assert recorded['record']['source']['line'] == 15, recorded
+raw_queued = source.read_bytes().splitlines(keepends=True)[14]
+assert recorded['record']['source']['sha256'] == hashlib.sha256(raw_queued).hexdigest(), recorded
+assert lookup(action='send',at='2036-04-01T15:05:00Z')['record']['id'] == 'queued-human'
+record(queued)  # Identical replay is idempotent.
+
+bad_source = work/'bad-queued-messages.jsonl'
+bad_rows = []
+for kind in ('assistant','model',None):
+    row = copy.deepcopy(queued_row)
+    row['origin'] = {'kind':kind} if kind is not None else {}
+    bad_rows.append(row)
+for turn in (None,False,'true',1,0):
+    row = copy.deepcopy(queued_row)
+    if turn is None:
+        del row['humanTurn']
+    else:
+        row['humanTurn'] = turn
+    bad_rows.append(row)
+for attachment in ({'type':'other','prompt':queued_prompt},
+                   {'type':'queued_command'},
+                   {'type':'queued_command','prompt':7},
+                   {'type':'queued_command','prompt':None}):
+    row = copy.deepcopy(queued_row)
+    row['attachment'] = attachment
+    bad_rows.append(row)
+bad_source.write_text(''.join(json.dumps(row)+'\n' for row in bad_rows))
+for line, row in enumerate(bad_rows,1):
+    bad = copy.deepcopy(queued)
+    bad['id'] = f'bad-queued-{line}'
+    bad['source'] = {'transcript':str(bad_source),'line':line,'kind':'chat'}
+    bad['quote'] = (row['attachment'].get('prompt') if isinstance(row['attachment'].get('prompt'),str)
+                    else queued_prompt)
+    record(bad,bad=True)
+
+# Stored source bytes and time remain authoritative on every later read.
+stored = source.read_bytes()
+source.write_bytes(stored.replace(b'Queue this exact instruction',b'Changed queued instruction'))
+call('validate',bad=True)
+source.write_bytes(stored)
+changed_time = copy.deepcopy(json.loads((data/'owner-authority.json').read_text()))
+changed_time['records'][-1]['message_time'] = '2036-04-01T15:05:00Z'
+bad_store.write_text(json.dumps(changed_time)); bad_store.chmod(0o600)
+call('validate',store=invalid_data,bad=True)
+print('ok - WP3b queued human prompt, time, identity, and tamper binding validated')
+
 observed=call('validate')
 observed['source_rows']=len(source.read_text().splitlines())
 observed['original_messages']=sum(row.get('type')=='user' and row.get('origin',{}).get('kind')=='human'
-                                  and not row.get('isCompactSummary') for row in map(json.loads,source.read_text().splitlines()))
+                                  and not row.get('isCompactSummary') or
+                                  row.get('type')=='attachment' and row.get('origin',{}).get('kind')=='human'
+                                  and row.get('humanTurn') is True and
+                                  isinstance(row.get('attachment'),dict) and
+                                  row['attachment'].get('type')=='queued_command'
+                                  for row in map(json.loads,source.read_text().splitlines()))
 assert observed==expected,(observed,expected)
 receipt={'expected':expected,'observed':observed,'known_bad_rejections':bad_count,'cli_calls':calls}
 (work/'observed-counts.json').write_text(json.dumps(receipt,indent=2)+'\n')
-print('ok - authoritative saved made-up input reconciles 14 rows, 10 original sources, 10 records, 1 ended exception')
+print('ok - authoritative saved made-up input reconciles 15 rows, 11 original sources, 11 records, 1 ended exception')
 print(json.dumps(receipt))
 PY
