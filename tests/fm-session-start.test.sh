@@ -2005,7 +2005,10 @@ EOF
   out=$(FM_HOME="$home" "$ROOT/bin/fm-startup-memory.sh" emit)
   assert_not_contains "$out" SYNTHETIC_UNAPPROVED_SHEET "known-bad approval control leaked"
   printf '%s\n' '<!-- fm-working-rules revision=synthetic-timeout-v1 approved=2026-01-01 -->' \
-    'SYNTHETIC APPROVED SHEET' > "$home/data/captain-shared.md"
+    '## Owner instruction: synthetic-timeout' \
+    'Original words (2026-01-01; transcript synthetic:4): "Keep the startup sheet."' \
+    'Session interpretation: This applies to the timeout test.' \
+    'Application: Keep the startup sheet.' > "$home/data/captain-shared.md"
   make_hanging_tool "$fakebin" git
 
   mechanism=$(FM_TIMEOUT_MECHANISM_OVERRIDE=bash bash -c '. "$1"; fm_timeout_mechanism' \
@@ -2227,7 +2230,10 @@ EOF
   wait_for_network_stage "$home" "$root" || fail "initial startup worker did not complete"
   printf 'manual\n' > "$home/config/backlog-backend"
   printf '%s\n' '<!-- fm-working-rules revision=synthetic-current-v2 approved=2026-01-01 -->' \
-    'SYNTHETIC CURRENT SHEET' > "$home/data/captain-shared.md"
+    '## Owner instruction: synthetic-current' \
+    'Original words (2026-01-01; transcript synthetic:5): "Keep the current sheet."' \
+    'Session interpretation: This applies to the current replay.' \
+    'Application: Keep the current sheet.' > "$home/data/captain-shared.md"
   printf '%s\n' '# Synthetic open questions' '- CURRENT_SYNTHETIC_QUESTION' > "$home/data/captain-questions.md"
   printf '%s\n' '# Backlog' '## Queued' '- CURRENT_SYNTHETIC_HOLD (hold: captain)' \
     '## Done' '- ENDED_SYNTHETIC_HOLD (hold: captain)' > "$home/data/backlog.md"

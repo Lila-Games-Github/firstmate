@@ -9,7 +9,10 @@
 # Publishing that marker is the primary owner's approval step, never migration
 # or a loader inference. Unmarked legacy content stays on demand, untouched.
 # The built-in placeholder contains no approved rules and requires no writes.
-# A local memory-index.md is optional; its fallback points to preserved sources.
+# An approved sheet must pass fm-memory-rule.py sheet validation before render.
+# A local memory-index.md is optional; its fallback points to preserved sources,
+# and quoted entries in captain.md and captain-shared.md append source-derived
+# index lines through fm-memory-rule.py.
 # Present inputs must be regular non-symlink files. Nothing here mutates a home.
 
 fm_startup_memory_inputs() {
@@ -40,7 +43,11 @@ fm_startup_memory_render() {
             'Working-rules sheet: placeholder pending D4 owner review.' \
             'Approved rules on this placeholder: 0.'
           ;;
-        *) printf 'WORKING_RULES_REVISION=%s\n' "$marker"; cat "$path" || return 1 ;;
+        *)
+          "$SCRIPT_DIR/fm-memory-rule.py" sheet "$path" >/dev/null || return 1
+          printf 'WORKING_RULES_REVISION=%s\n' "$marker"
+          cat "$path" || return 1
+          ;;
       esac
       ;;
     index)
@@ -53,6 +60,16 @@ fm_startup_memory_render() {
           'data/captain-shared.md: primary-owned shared preferences; read-only in secondmate homes.' \
           'data/learnings.md: preserved local operational knowledge; retrieve the relevant subject on demand.' \
           'No subject migration has been performed; source files remain authoritative.'
+      fi
+      local sources=()
+      if [ -L "$data/captain.md" ] || { [ -e "$data/captain.md" ] && [ ! -f "$data/captain.md" ]; }; then
+        printf 'unsafe source memory input: %s\n' "$data/captain.md" >&2
+        return 1
+      fi
+      [ ! -f "$data/captain.md" ] || sources+=("$data/captain.md")
+      [ ! -f "$data/captain-shared.md" ] || sources+=("$data/captain-shared.md")
+      if [ "${#sources[@]}" -gt 0 ]; then
+        "$SCRIPT_DIR/fm-memory-rule.py" index "${sources[@]}" || return 1
       fi
       ;;
   esac

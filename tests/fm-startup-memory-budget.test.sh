@@ -205,7 +205,11 @@ test_t64_budget_and_migration_coverage_reject_known_bad() {
   home="$TMP_ROOT/t64"
   mkdir -p "$home/config" "$home/data"
   printf '7500\n' > "$home/config/startup-memory-budget"
-  printf '%s\n' '<!-- fm-working-rules revision=synthetic-v1 approved=2026-01-01 -->' 'SYNTHETIC APPROVED SHEET' > "$home/data/captain-shared.md"
+  printf '%s\n' '<!-- fm-working-rules revision=synthetic-v1 approved=2026-01-01 -->' \
+    '## Owner instruction: synthetic-sheet' \
+    'Original words (2026-01-01; transcript synthetic:1): "Keep the synthetic rule."' \
+    'Session interpretation: This applies to this synthetic case.' \
+    'Application: Keep the synthetic rule.' > "$home/data/captain-shared.md"
   FM_HOME="$home" "$BUDGET" check >/dev/null || fail "small approved sheet rejected"
   printf '1\n' > "$home/config/startup-memory-budget"
   rc=0
@@ -354,10 +358,13 @@ test_t66_shared_sheet_revision_reaches_secondmate() {
   printf '7500\n' > "$home/config/startup-memory-budget"
   before=$(FM_HOME="$sm" "$ROOT/bin/fm-startup-memory.sh" emit)
   assert_contains "$before" 'WORKING_RULES_REVISION=pending-d4-v1' "unsynced control already has revision"
-  printf '%s\n' '<!-- fm-working-rules revision=synthetic-sync-v2 approved=2026-01-01 -->' \
-    'main-authoritative; read-only in secondmate homes; must not be edited there.' \
+  printf '%s\n' '# Shared working rules - main-authoritative; read-only in secondmate homes; must not be edited there.' \
     'Changes go to main firstmate via marked status and document pointer.' \
-    'SYNTHETIC SHEET CONTENT' > "$home/data/captain-shared.md"
+    '<!-- fm-working-rules revision=synthetic-sync-v2 approved=2026-01-01 -->' \
+    '## Owner instruction: synthetic-sync' \
+    'Original words (2026-01-01; transcript synthetic:2): "Keep the shared rule."' \
+    'Session interpretation: This applies to the shared synthetic case.' \
+    'Application: Keep the shared rule.' > "$home/data/captain-shared.md"
   run_config_push "$root" "$home" "$fakebin" "$world/tmux.log" >/dev/null || fail "shared-preference sync failed"
   cmp "$home/data/captain-shared.md" "$sm/data/captain-shared.md" || fail "shared sheet bytes differ"
   out=$(FM_HOME="$sm" FM_ROOT_OVERRIDE="$root" PATH="$fakebin:$BASE_PATH" \

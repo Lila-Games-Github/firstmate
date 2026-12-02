@@ -272,6 +272,8 @@ There is no shared learnings file by captain decision.
 The loader and budget report consume that same inventory, including fallback text.
 The working sheet uses the existing primary-owned shared-preferences channel; until the owner publishes an approved sheet through the marker contract in that library, startup emits a revisioned placeholder with zero approved rules.
 The optional `data/memory-index.md` provides subject pointers; its built-in fallback points to the preserved local preference, shared preference, and learning sources without claiming a migration.
+New owner-instruction entries in the preserved captain files use the quoted source, session interpretation, and application format owned by `bin/fm-memory-rule.py`; the startup index appends source-derived lines for valid entries.
+An approved sheet is checked by that command before loading, and unquoted notes cannot enter it.
 Startup never rewrites those sources, and supervisors retrieve relevant entries with provenance on demand.
 `bin/fm-memory-migration-check.py` provides a read-only source-to-destination coverage check; its header owns the input format.
 No migration or approval is inferred from legacy content.
