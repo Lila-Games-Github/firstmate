@@ -980,6 +980,14 @@ print_file_or_absent "$DATA/captain-shared.md" "data/captain-shared.md (shared, 
 print_file_or_absent "$DATA/captain-questions.md" "data/captain-questions.md"
 print_file_or_absent "$DATA/learnings.md" "data/learnings.md"
 
+# The guard owns reminder counts and the startup baseline. A lock-refused
+# session and a re-emission may inspect the numbers but must not advance that baseline.
+if [ "$READ_ONLY" -eq 1 ] || [ "$REEMIT" -eq 1 ]; then
+  "$SCRIPT_DIR/fm-rule-guard.sh" --startup-stats 2>&1 || true
+else
+  "$SCRIPT_DIR/fm-rule-guard.sh" --startup-stats --advance-start 2>&1 || true
+fi
+
 # --- 9. closing reminder -----------------------------------------------
 stage next-step
 section "NEXT STEP"

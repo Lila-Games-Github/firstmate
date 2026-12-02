@@ -732,10 +732,18 @@ EOF
 
   printf '%s\n' '- demo [no-mistakes] - a demo project (added 2026-07-01)' > "$home/data/projects.md"
   : > "$home/data/captain.md"
+  mkdir -p "$root/bin"
+  : > "$root/AGENTS.md"
+  printf '%s\n' '{"source_id":"merge","quote":"Check the merge.","action":"merge"}' \
+    '{"source_id":"bad","quote":"No action.","action":""}' > "$home/state/corrections.jsonl"
+  FM_HOME="$home" FM_ROOT_OVERRIDE="$root" FM_STATE_OVERRIDE="$home/state" \
+    "$ROOT/bin/fm-rule-guard.sh" --command 'gh-axi pr merge 42' >/dev/null
   # secondmates.md, captain-shared.md, captain-questions.md, and learnings.md
   # deliberately absent
 
   out=$(run_session_start "$home" "$root" "$fakebin:$BASE_PATH")
+  assert_contains "$out" 'correction reminders: checked=2 invalid=1 matched=1 shown=1 since last start' \
+    'startup did not report actual correction counts'
 
   jq -e --arg home "$home" '
     .schema == "fm-secondmate-home-summary.v1"
@@ -2883,6 +2891,10 @@ EOF
 
 if [ "${FM_SESSION_START_TEST_ONLY:-}" = owner-authority ]; then
   test_owner_authority_reloads_on_compaction
+  exit 0
+fi
+if [ "${FM_SESSION_START_TEST_ONLY:-}" = correction-reminder ]; then
+  test_context_digest_absent_empty_present
   exit 0
 fi
 

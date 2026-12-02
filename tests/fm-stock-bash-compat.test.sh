@@ -42,6 +42,14 @@ case "${0##*/}" in
   fm-watch-triage.test.sh) key=watch-churn; count=1 ;;
   fm-learning-candidate.test.sh) key=learning; count=1 ;;
   fm-rule-guard.test.sh) key=rule-reminder; count=1 ;;
+  fm-session-start.test.sh)
+    case "${FM_SESSION_START_TEST_ONLY:-}" in
+      owner-authority) key=owner-authority ;;
+      correction-reminder) key=startup-rule-reminder ;;
+      *) exit 2 ;;
+    esac
+    count=1
+    ;;
   fm-landing-queue.test.sh)
     if [ "${FM_LANDING_QUEUE_TEST_ONLY:-}" = spec ]; then
       key=landing-spec; count=20
@@ -59,7 +67,6 @@ case "${0##*/}" in
   fm-pr-wait.test.sh) key=pr-wait; count=1 ;;
   fm-fix-stage.test.sh) key=fix-stage; count=10 ;;
   fm-fresh-reader.test.sh) key=fresh-reader; count=1 ;;
-  fm-session-start.test.sh) key=owner-authority; count=1 ;;
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
   fm-remote-child-check.test.sh) key=remote-child; count=1 ;;
@@ -91,6 +98,7 @@ SH
     fm-watch-triage.test.sh \
     fm-learning-candidate.test.sh \
     fm-rule-guard.test.sh \
+    fm-session-start.test.sh \
     fm-landing-queue.test.sh \
     fm-worker-timing.test.sh \
     fm-teardown.test.sh \
@@ -102,7 +110,6 @@ SH
     fm-pr-wait.test.sh \
     fm-fix-stage.test.sh \
     fm-fresh-reader.test.sh \
-    fm-session-start.test.sh \
     fm-remote-landing.test.sh \
     fm-task-delivery.test.sh \
     fm-remote-child-check.test.sh
@@ -166,7 +173,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 24 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 25 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -207,6 +214,7 @@ oversized|Bearings oversized parsed-backlog route
 public-followup|public-followup empty-lock register
 watch-churn|watcher churn deferral
 learning|PR 18 learning-candidate NUL enumeration
+startup-rule-reminder|startup correction reminder counters
 landing|landing-queue test farm resolve, watcher sweep, and front step-back
 landing-spec|landing queue speculative candidate and watcher auto-land
 worker-timing|worker timing status and teardown record
