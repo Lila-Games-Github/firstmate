@@ -2254,7 +2254,7 @@ EOF
 }
 
 test_agents_baseline_stays_at_true_start_and_reemits_on_every_drifted_pi_compact() {
-  local rec root home fakebin startup compact_equal compact_first compact_second clear_out resume_out reset_out baseline baseline_after expected_hash refresh_line bootstrap_line
+  local rec root home fakebin startup compact_equal compact_first compact_second clear_out resume_out reset_out baseline baseline_after expected_hash refresh_line holds_line
   rec=$(new_world agents-refresh)
   IFS='|' read -r root home fakebin <<EOF
 $rec
@@ -2296,9 +2296,10 @@ EOF
   assert_contains "$compact_first" "FIRSTMATE_TEST_INSTRUCTION=updated" \
     "a drifted Pi compact did not emit the complete current AGENTS content"
   refresh_line=$(printf '%s\n' "$compact_first" | grep -n '^CURRENT AGENTS.md - INSTRUCTION REFRESH$' | head -1 | cut -d: -f1)
-  bootstrap_line=$(printf '%s\n' "$compact_first" | grep -n '^BOOTSTRAP$' | head -1 | cut -d: -f1)
-  [ -n "$refresh_line" ] && [ -n "$bootstrap_line" ] && [ "$refresh_line" -lt "$bootstrap_line" ] \
-    || fail "replacement instructions were not emitted before the bulky digest"
+  holds_line=$(printf '%s\n' "$compact_first" | grep -n '^CURRENT HOLDS (read-only)$' | head -1 | cut -d: -f1)
+  [ -n "$refresh_line" ] && [ -n "$holds_line" ] && [ "$refresh_line" -lt "$holds_line" ] \
+    || fail "replacement instructions were not emitted before the current holds"
+  assert_not_contains "$compact_first" 'BOOTSTRAP' "instruction refresh repeated startup sweeps"
   [ "$(cat "$home/state/.session-start-agents-baseline")" = "$baseline" ] \
     || fail "a drifted compact rebased the original-session baseline"
 
