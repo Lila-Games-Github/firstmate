@@ -47,9 +47,10 @@ rows += [
      'timestamp':'2036-04-01T15:03:00Z','message':{'content':'Compacted owner instructions'}},
 ]
 queued_prompt = '  Queue this exact instruction.\nKeep the second line.  '
-queued_row = {'type':'attachment','origin':{'kind':'human'},'humanTurn':True,
-              'uuid':'queued-human-1','timestamp':'2036-04-01T15:04:00Z',
-              'attachment':{'type':'queued_command','prompt':queued_prompt}}
+# Actual Claude queued_command row with identifiers redacted and the prompt
+# replaced by known test words. Keep its wire shape and timestamp unchanged.
+queued_row = json.loads((root/'tests/fixtures/owner-authority/queued-human.jsonl').read_text())
+queued_row['attachment']['prompt'] = queued_prompt
 rows.append(queued_row)
 source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
 expected = {'source_rows':15, 'original_messages':11, 'records':11, 'original_sources':11,
@@ -206,21 +207,35 @@ bad_source = work/'bad-queued-messages.jsonl'
 bad_rows = []
 for kind in ('assistant','model',None):
     row = copy.deepcopy(queued_row)
-    row['origin'] = {'kind':kind} if kind is not None else {}
+    row['attachment']['origin'] = {'kind':kind} if kind is not None else {}
     bad_rows.append(row)
 for turn in (None,False,'true',1,0):
     row = copy.deepcopy(queued_row)
     if turn is None:
-        del row['humanTurn']
+        del row['attachment']['humanTurn']
     else:
-        row['humanTurn'] = turn
+        row['attachment']['humanTurn'] = turn
+    bad_rows.append(row)
+for mode in (None,'execute',False):
+    row = copy.deepcopy(queued_row)
+    if mode is None:
+        del row['attachment']['commandMode']
+    else:
+        row['attachment']['commandMode'] = mode
     bad_rows.append(row)
 for attachment in ({'type':'other','prompt':queued_prompt},
-                   {'type':'queued_command'},
-                   {'type':'queued_command','prompt':7},
-                   {'type':'queued_command','prompt':None}):
+                   {'type':'queued_command','commandMode':'prompt'},
+                   {'type':'queued_command','commandMode':'prompt','prompt':7},
+                   {'type':'queued_command','commandMode':'prompt','prompt':None}):
     row = copy.deepcopy(queued_row)
-    row['attachment'] = attachment
+    row['attachment'].update(attachment)
+    if 'prompt' not in attachment:
+        del row['attachment']['prompt']
+    bad_rows.append(row)
+for missing in ('origin','humanTurn'):
+    row = copy.deepcopy(queued_row)
+    del row['attachment'][missing]
+    row[missing] = {'kind':'human'} if missing == 'origin' else True
     bad_rows.append(row)
 bad_source.write_text(''.join(json.dumps(row)+'\n' for row in bad_rows))
 for line, row in enumerate(bad_rows,1):
@@ -246,14 +261,15 @@ observed=call('validate')
 observed['source_rows']=len(source.read_text().splitlines())
 observed['original_messages']=sum(row.get('type')=='user' and row.get('origin',{}).get('kind')=='human'
                                   and not row.get('isCompactSummary') or
-                                  row.get('type')=='attachment' and row.get('origin',{}).get('kind')=='human'
-                                  and row.get('humanTurn') is True and
+                                  row.get('type')=='attachment' and row.get('attachment',{}).get('origin',{}).get('kind')=='human'
+                                  and row.get('attachment',{}).get('humanTurn') is True and
                                   isinstance(row.get('attachment'),dict) and
-                                  row['attachment'].get('type')=='queued_command'
+                                  row['attachment'].get('type')=='queued_command' and
+                                  row['attachment'].get('commandMode')=='prompt'
                                   for row in map(json.loads,source.read_text().splitlines()))
 assert observed==expected,(observed,expected)
 receipt={'expected':expected,'observed':observed,'known_bad_rejections':bad_count,'cli_calls':calls}
 (work/'observed-counts.json').write_text(json.dumps(receipt,indent=2)+'\n')
-print('ok - authoritative saved made-up input reconciles 15 rows, 11 original sources, 11 records, 1 ended exception')
+print('ok - authoritative saved input reconciles 15 rows, 11 original sources, 11 records, 1 ended exception')
 print(json.dumps(receipt))
 PY

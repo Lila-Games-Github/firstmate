@@ -17,7 +17,8 @@ A proposal requires id, quote, source, scope, action, owner, effect, condition,
 and end, with optional starts_at. source has transcript (absolute JSONL path),
 line (1-based), kind=chat.
 The referenced row must be an original human user message, or a type=attachment
-row with attachment.type=queued_command, origin.kind=human, and humanTurn=true.
+row with attachment.type=queued_command, attachment.origin.kind=human,
+attachment.humanTurn=true, and attachment.commandMode=prompt.
 Neither may be a summary or meta message. User content or attachment.prompt
 must equal quote exactly. The row's timestamp supplies message_time; the
 persisted source also binds the raw row's SHA256. No memory, summary,
@@ -105,11 +106,11 @@ def original(source, quote, stored):
                 break
     require(raw is not None, "transcript line absent")
     row = json.loads(raw)
-    require(isinstance(row, dict) and isinstance(row.get("origin"), dict)
-            and row["origin"].get("kind") == "human"
-            and not row.get("isMeta") and not row.get("isCompactSummary"),
+    require(isinstance(row, dict) and not row.get("isMeta") and not row.get("isCompactSummary"),
             "source is not an original human message")
     if row.get("type") == "user":
+        require(isinstance(row.get("origin"), dict) and row["origin"].get("kind") == "human",
+                "source is not an original human message")
         message = row.get("message")
         require(isinstance(message, dict), "source message must be an object")
         content = message.get("content")
@@ -118,10 +119,14 @@ def original(source, quote, stored):
                     "source contains non-human/tool content")
             content = "\n".join(part.get("text", "") for part in content)
     elif row.get("type") == "attachment":
-        require(row.get("humanTurn") is True, "queued source needs a verified human turn")
         attachment = row.get("attachment")
-        require(isinstance(attachment, dict) and attachment.get("type") == "queued_command",
+        require(isinstance(attachment, dict) and attachment.get("type") == "queued_command"
+                and attachment.get("commandMode") == "prompt",
                 "source is not a queued human command")
+        require(isinstance(attachment.get("origin"), dict)
+                and attachment["origin"].get("kind") == "human"
+                and attachment.get("humanTurn") is True,
+                "queued source needs a verified human turn")
         content = attachment.get("prompt")
     else:
         raise ValueError("source is not an original human message")
