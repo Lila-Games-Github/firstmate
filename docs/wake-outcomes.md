@@ -10,6 +10,7 @@ The existing five tab-separated queue fields remain epoch, sequence, kind, key, 
 Structured producers may append subject and facts as fields six and seven.
 Subject is a nonempty opaque string identifying one work item, scoped sufficiently to distinguish repositories or projects.
 Facts is a JSON object, compared structurally with object keys sorted and array order preserved.
+Scalar JSON types remain distinct when comparing facts.
 Producers must sort arrays that represent sets, including a PR's hold set.
 A PR subject identifies its repository and number; its facts include the head commit and complete hold set, plus any other condition whose change requires reevaluation.
 A custom check may emit `message<TAB>subject<TAB>facts-json` as one line instead of a legacy message.

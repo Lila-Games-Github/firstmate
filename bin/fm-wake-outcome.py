@@ -32,6 +32,12 @@ def encode(value):
     return json.dumps(value, sort_keys=True, separators=(',', ':'), allow_nan=False)
 
 
+def same_facts(left, right):
+    # Python equality collapses JSON true/1 and false/0. A type change must
+    # reopen evaluation just like any other changed producer fact.
+    return encode(left) == encode(right)
+
+
 def facts(value):
     parsed = json.loads(value, parse_constant=lambda v: (_ for _ in ()).throw(Invalid('nonfinite facts')))
     if not isinstance(parsed, dict):
@@ -160,11 +166,11 @@ def plan(records, subject, data, now):
     wait = latest_wait(records, subject)
     if wait is None:
         return None, '', False
-    reason = 'changed' if data != wait['facts'] else 'due' if now >= wait['next_check'] else ''
+    reason = 'changed' if not same_facts(data, wait['facts']) else 'due' if now >= wait['next_check'] else ''
     if not reason:
         return wait, '', True
     notified = any(r['type'] == 'resume' and r['outcome_id'] == wait['id']
-                   and r['reason'] == reason and (reason == 'due' or r['facts'] == data)
+                   and r['reason'] == reason and (reason == 'due' or same_facts(r['facts'], data))
                    for r in records)
     return wait, reason, notified
 
@@ -181,7 +187,7 @@ def record(args):
     now = int(time.time())
     waiting = args.disposition == 'waiting'
     previous = latest_wait(records, subject)
-    since = previous['waiting_since'] if previous and previous['facts'] == data else now
+    since = previous['waiting_since'] if previous and same_facts(previous['facts'], data) else now
     r = dict(version=1, type='outcome', id=uuid.uuid4().hex, sequence=args.sequence,
              row_digest=digest(row), actor=args.actor, subject=subject, facts=data,
              disposition=args.disposition, detail=args.detail, recorded_at=now,

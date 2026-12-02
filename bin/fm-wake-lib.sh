@@ -1995,7 +1995,10 @@ fm_wake_resume_due() {
       status=1
       break
     fi
-    if [ "$FM_WAKE_ENQUEUED" = true ]; then FM_WAKE_RESUMED_REASON=$FM_WAKE_ENQUEUED_PAYLOAD; fi
+    if [ "$FM_WAKE_ENQUEUED" = true ]; then
+      # shellcheck disable=SC2034 # Read by fm-watch.sh after this function returns.
+      FM_WAKE_RESUMED_REASON=$FM_WAKE_ENQUEUED_PAYLOAD
+    fi
   done <<EOF
 $due
 EOF

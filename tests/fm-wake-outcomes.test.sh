@@ -2,6 +2,8 @@
 # WP1 T1.1-T1.6 through real queue/outcome/drain/watcher entrypoints.
 # Authoritative input: tests/fixtures/wake-outcomes.json (six named cases,
 # six known-bad controls, 90 invented identical events). No transcript fixtures.
+# FM_WP1_TEST_WATCH_SECS bounds expected-action checkpoints (default 10).
+# The unchanged-wait checkpoint stays at two seconds.
 set -eu
 # shellcheck source=tests/wake-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/wake-helpers.sh"
@@ -46,10 +48,10 @@ wait_outcome() { # <dir> <sequence> [<next-check>]
 }
 
 watch_check() { # Real watcher entrypoint; checkpoint bounds the unchanged wait.
-  local dir=$1 rc=0
+  local dir=$1 seconds=${2:-${FM_WP1_TEST_WATCH_SECS:-10}} rc=0
   PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" \
     FM_ROOT_OVERRIDE="$ROOT" FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=0 FM_HEARTBEAT=999999 \
-    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 2 > "$dir/watch.out" 2> "$dir/watch.err" || rc=$?
+    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds "$seconds" > "$dir/watch.out" 2> "$dir/watch.err" || rc=$?
   case "$rc" in 0|124) ;; *) fail "watcher checkpoint failed: $rc" ;; esac
 }
 
@@ -91,7 +93,7 @@ test_t11() {
     if [ "$result" = false ]; then folded=$((folded + 1)); else delivered=$((delivered + 1)); fi
     i=$((i + 1))
   done
-  watch_check "$dir"
+  watch_check "$dir" 2
   if grep -E '^(check:|signal:|stale:|heartbeat)' "$dir/watch.out" >/dev/null; then
     fail 'T1.1 folded custom check still woke the session'
   fi
@@ -128,7 +130,7 @@ test_t12() {
 }
 
 test_t13() {
-  local dir due
+  local dir due real_python
   dir=$(make_case t13)
   emit "$dir" reef "$FACTS" >/dev/null
   drain "$dir"
@@ -143,8 +145,28 @@ test_t13() {
   [ "$(emit "$dir" reef "$FACTS")" = false ] || fail 'T1.3 future wait did not fold'
   sleep 2
   # No check script or fresh producer output exists at the deadline.
-  watch_check "$dir"
-  grep -E 'waiting [0-9]+s; due' "$dir/watch.out" >/dev/null || fail 'T1.3 due wake did not state elapsed wait'
+  # Delay the real deadline codec to expose a short checkpoint
+  # deterministically, without replacing any queue, journal or deadline state.
+  real_python=$(command -v python3)
+  cat > "$dir/fakebin/python3" <<'PYTHON'
+#!/usr/bin/env bash
+case "$1:${!#}" in
+  */fm-wake-outcome.py:due)
+    if [ ! -f "$FM_WP1_DELAY_MARKER" ]; then
+      : > "$FM_WP1_DELAY_MARKER"
+      trap 'exit 143' TERM
+      sleep 3
+      trap - TERM
+    fi
+    ;;
+esac
+exec "$FM_WP1_REAL_PYTHON" "$@"
+PYTHON
+  chmod +x "$dir/fakebin/python3"
+  FM_WP1_REAL_PYTHON="$real_python" FM_WP1_DELAY_MARKER="$dir/delayed" watch_check "$dir"
+  [ -f "$dir/delayed" ] || fail 'T1.3 slow-start control did not execute'
+  grep -E 'waiting [0-9]+s; due' "$dir/watch.out" >/dev/null \
+    || fail "T1.3 due wake did not state elapsed wait: $(cat "$dir/watch.out" "$dir/watch.err")"
   [ "$(emit "$dir" reef "$FACTS")" = false ] || fail 'T1.3 due wait woke twice'
   [ "$(wc -l < "$dir/state/.wake-queue" | tr -d ' ')" -eq 1 ] || fail 'T1.3 due wake count differs from one'
   drain "$dir"
@@ -277,7 +299,12 @@ test_fact_sets_and_due_restart() {
   emit "$dir" reef "$CHANGED" >/dev/null
   drain "$dir"
   [ "$(awk -F '\t' '$2 ~ /^[0-9]+$/ {n++} END{print n+0}' "$dir/drain.out")" -eq 2 ] || fail 'same-key presentation hid different facts'
-  pass 'facts compare structurally, changed hold sets wake, receipts survive restart, and distinct queued facts remain visible'
+  dir=$(make_case typed-facts)
+  emit "$dir" gate '{"gate":true}' check:invented-type-gate >/dev/null
+  drain "$dir"; wait_outcome "$dir" 1; ack "$dir"
+  [ "$(emit "$dir" gate '{"gate":1}' check:invented-type-gate)" = true ] || fail 'JSON true and 1 were folded as identical facts'
+  [ "$(emit "$dir" gate '{"gate":1}' check:invented-type-gate)" = false ] || fail 'typed fact resumption was repeated'
+  pass 'typed facts compare canonically, changed hold sets wake, receipts survive restart, and distinct queued facts remain visible'
 }
 
 test_cleanup_signal_barrage() {
