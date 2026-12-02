@@ -21,6 +21,7 @@ case "${1:-}" in
 esac
 LOCK_HELD=false
 cleanup() {
+  trap '' HUP INT TERM
   if [ "$LOCK_HELD" = true ]; then fm_lock_release "$FM_WAKE_QUEUE_LOCK"; fi
 }
 trap cleanup EXIT
