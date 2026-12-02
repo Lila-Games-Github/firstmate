@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # WP2 behavioral integration: real home-addressed tasks-axi and captain holds.
-# Authoritative invented input: tests/fixtures/request-intake.json, two actions
+# Authoritative invented input: tests/fixtures/request-intake/request.json, two actions
 # and one pre-existing shared prerequisite. Every named case has a bad control.
 set -eu
 # shellcheck source=tests/lib.sh
@@ -20,7 +20,7 @@ import subprocess
 
 root = Path(os.environ['FM_REQUEST_TEST_ROOT'])
 tmp = Path(os.environ['FM_REQUEST_TEST_TMP'])
-fixture = json.loads((root / 'tests/fixtures/request-intake.json').read_text())
+fixture = json.loads((root / 'tests/fixtures/request-intake/request.json').read_text())
 # Strip ambient fleet routing; each case addresses a new real scratch backlog.
 base_env = {k: v for k, v in os.environ.items() if not k.startswith('FM_') and not k.startswith('TASKS_AXI_')}
 base_env['FM_REQUEST_BASH'] = os.environ['FM_REQUEST_BASH']
