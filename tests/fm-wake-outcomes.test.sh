@@ -136,6 +136,10 @@ test_t13() {
   # Known-bad: a past schedule is rejected rather than silently muting a wait.
   if wait_outcome "$dir" 1 1; then fail 'T1.3 accepted past next-check'; fi
   wait_outcome "$dir" 1 "$due"; ack "$dir"
+  # This wait is the only remaining work in the home.
+  # shellcheck disable=SC2016 # Variables expand in the child shell.
+  "$BASH" -c '. "$1/bin/fm-supervision-lib.sh"; fm_supervision_needed "$2"' _ "$ROOT" "$dir/state" \
+    || fail 'T1.3 tracked wait did not retain supervision after task/check removal'
   [ "$(emit "$dir" reef "$FACTS")" = false ] || fail 'T1.3 future wait did not fold'
   sleep 2
   # No check script or fresh producer output exists at the deadline.
@@ -143,6 +147,13 @@ test_t13() {
   grep -E 'waiting [0-9]+s; due' "$dir/watch.out" >/dev/null || fail 'T1.3 due wake did not state elapsed wait'
   [ "$(emit "$dir" reef "$FACTS")" = false ] || fail 'T1.3 due wait woke twice'
   [ "$(wc -l < "$dir/state/.wake-queue" | tr -d ' ')" -eq 1 ] || fail 'T1.3 due wake count differs from one'
+  drain "$dir"
+  outcome "$dir" --sequence 2 --disposition 'done' --detail 'processed invented deadline follow-up'
+  ack "$dir"
+  # shellcheck disable=SC2016 # Variables expand in the child shell.
+  if "$BASH" -c '. "$1/bin/fm-supervision-lib.sh"; fm_supervision_needed "$2"' _ "$ROOT" "$dir/state"; then
+    fail 'T1.3 completed wait retained supervision without remaining work'
+  fi
   pass 'T1.3: due waits wake once with elapsed time and reject a past schedule'
 }
 
@@ -269,6 +280,38 @@ test_fact_sets_and_due_restart() {
   pass 'facts compare structurally, changed hold sets wake, receipts survive restart, and distinct queued facts remain visible'
 }
 
+test_cleanup_signal_barrage() {
+  local dir pid i real_rm owner
+  dir=$(make_case cleanup-signals)
+  real_rm=$(command -v rm)
+  cat > "$dir/fakebin/rm" <<'RM'
+#!/usr/bin/env bash
+for arg in "$@"; do
+  if [ "$arg" = "$FM_TEST_CLEANUP_LOCK" ]; then
+    : > "$FM_TEST_CLEANUP_READY"
+    sleep 0.5
+  fi
+done
+exec "$FM_TEST_REAL_RM" "$@"
+RM
+  chmod +x "$dir/fakebin/rm"
+  PATH="$dir/fakebin:$PATH" FM_HOME="$dir" FM_STATE_OVERRIDE="$dir/state" \
+    FM_TEST_CLEANUP_LOCK="$dir/state/.wake-queue.lock" FM_TEST_CLEANUP_READY="$dir/cleanup.ready" \
+    FM_TEST_REAL_RM="$real_rm" "$OUTCOME" validate > "$dir/validate.out" 2> "$dir/validate.err" &
+  pid=$!
+  i=0
+  while [ ! -f "$dir/cleanup.ready" ] && [ "$i" -lt 200 ]; do sleep 0.01; i=$((i + 1)); done
+  [ -f "$dir/cleanup.ready" ] || { kill "$pid" 2>/dev/null || true; fail 'cleanup did not reach its release window'; }
+  i=0
+  while [ "$i" -lt 20 ]; do kill -TERM "$pid" 2>/dev/null || true; sleep 0.01; i=$((i + 1)); done
+  wait "$pid" || fail 'repeated signals interrupted outcome lock cleanup'
+  [ ! -e "$dir/state/.wake-queue.lock" ] && [ ! -L "$dir/state/.wake-queue.lock" ] || fail 'cleanup left the queue locked'
+  for owner in "$dir/state/.wake-queue.lock.owner."*; do
+    [ ! -e "$owner" ] || fail 'cleanup left its owner directory behind'
+  done
+  pass 'outcome cleanup finishes its lock release under a repeated signal barrage'
+}
+
 observed_named=0
 observed_controls=0
 for named_case in t11 t12 t13 t14 t15 t16; do
@@ -287,3 +330,4 @@ PY_COUNTS
 test_actor_ownership
 test_metadata_and_journal_controls
 test_fact_sets_and_due_restart
+test_cleanup_signal_barrage

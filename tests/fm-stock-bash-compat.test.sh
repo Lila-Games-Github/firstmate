@@ -29,7 +29,7 @@ SH
 #!/usr/bin/env bash
 case "${0##*/}" in
   fm-fleet-snapshot-view.test.sh) key=fleet; count=18 ;;
-  fm-wake-outcomes.test.sh) key=wake-outcomes; count=9 ;;
+  fm-wake-outcomes.test.sh) key=wake-outcomes; count=10 ;;
   fm-bearings-snapshot.test.sh)
     if [ "${FM_BEARINGS_TEST_ONLY:-}" = oversized-parsed-backlog ]; then
       key=oversized

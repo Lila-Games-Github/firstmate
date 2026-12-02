@@ -131,7 +131,7 @@ run_consumer parse "shell parse sweep" "$PARSE_TIMEOUT" 0 "$STOCK_BASH" -c '
   done < "$shell_inventory"
   [ "$parse_fail" -eq 0 ]
 ' _ "$ROOT" "$STOCK_BASH" "$shell_inventory"
-run_consumer wake-outcomes "wake outcome acknowledgement and custom checks" "$WAKE_OUTCOMES_TIMEOUT" 9 \
+run_consumer wake-outcomes "wake outcome acknowledgement and custom checks" "$WAKE_OUTCOMES_TIMEOUT" 10 \
   "$STOCK_BASH" "$ROOT/tests/fm-wake-outcomes.test.sh"
 run_consumer fleet "fleet snapshot and view" "$FLEET_TIMEOUT" 18 \
   "$STOCK_BASH" "$ROOT/tests/fm-fleet-snapshot-view.test.sh"

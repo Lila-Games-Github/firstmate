@@ -259,6 +259,7 @@ def main():
     sub.add_parser('refresh')
     sub.add_parser('validate')
     sub.add_parser('due')
+    sub.add_parser('waiting')
     args = parser.parse_args()
     if args.command == 'record':
         record(args)
@@ -299,6 +300,9 @@ def main():
             _, reason, folded = plan(records, subject, wait['facts'], now)
             if reason == 'due' and not folded:
                 print(wait['id'] + '\t' + subject + '\t' + encode(wait['facts']))
+    elif args.command == 'waiting':
+        latest = {r['subject']: r for r in journal(args.state) if r['type'] == 'outcome'}
+        print(sum(r['disposition'] == 'waiting' for r in latest.values()))
     return 0
 
 

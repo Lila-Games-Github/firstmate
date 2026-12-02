@@ -45,6 +45,7 @@ Waiting suppression uses the latest outcome for a structured subject, so a later
 Before the next check, suppression requires identical facts; legacy rows never gain suppression from inferred facts.
 After a change or deadline, the resumption receipt bounds repeat delivery until a new outcome is recorded.
 The watcher checks deadlines independently of producer output and the ordinary custom-check cadence.
+A tracked wait keeps supervision required even after its task and check have retired.
 Elapsed time authorizes reevaluation only, never a merge, upload, deletion, or approval.
 
 A `resume` record contains `outcome_id`, `facts`, `reason` (`changed` or `due`), and `recorded_at` in addition to version and type.

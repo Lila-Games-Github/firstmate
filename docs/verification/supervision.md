@@ -1105,7 +1105,7 @@ The same fixture also proves engine-dependent `newWorkspace` dispatch is refused
 ## Recorded wake outcomes
 
 The portable outcome suite ran on 2026-12-02 with GNU Bash 5.3.15 on Linux through `bash tests/fm-wake-outcomes.test.sh`.
-It emitted nine passing assertions, covering the six named acceptance cases plus actor ownership, malformed inputs, and distinct queued facts.
+It emitted ten passing assertions, covering the six named acceptance cases plus actor ownership, malformed inputs, distinct queued facts, and signal-safe lock cleanup.
 Its invented authoritative fixture reported `source_events=90 observed_events=90 delivered=1 folded=89` and `source_named_cases=6 observed_named_cases=6 source_known_bad_controls=6 observed_rejections=6`.
 The deadline case runs the real watcher with no custom-check output, and the metadata case rejects an invalid journal through the public validator.
-The [wake outcome contract](../wake-outcomes.md) owns record semantics; `bin/fm-stock-bash-compat.sh --consumer wake-outcomes` refreshes the bounded minimum-runtime consumer with a nine-assertion floor.
+The [wake outcome contract](../wake-outcomes.md) owns record semantics; `bin/fm-stock-bash-compat.sh --consumer wake-outcomes` refreshes the bounded minimum-runtime consumer with a ten-assertion floor.
