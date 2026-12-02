@@ -865,6 +865,7 @@ tests/fm-wake-drain-open-decisions-cursor.test.sh 38506
 tests/fm-wake-drain-open-decisions.test.sh 6890
 tests/fm-wake-drain-outcome-backstop.test.sh 44076
 tests/fm-wake-drain-unread-status.test.sh 16169
+tests/fm-wake-outcomes.test.sh 42703
 tests/fm-wake-queue.test.sh 85252
 tests/fm-watch-arm.test.sh 68479
 tests/fm-watch-checkpoint.test.sh 6076
