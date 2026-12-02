@@ -118,6 +118,8 @@ A present primary value always converges byte-exact into validated secondmate ho
 Explicit per-spawn `--backend` and `FM_BACKEND` remain stronger than every home's local `config/backend`, including an inherited default.
 `config/secondmate-harness` is not inherited because it is only the primary's knob for launching secondmate agents.
 `data/captain-shared.md` is main-authoritative in the primary home and read-only in secondmate homes.
+The startup memory loader consumes an approved sheet from this same channel; its marker contract and pending-review fallback are owned by `bin/fm-startup-memory-lib.sh`.
+After convergence, `bin/fm-startup-memory.sh emit` exposes the destination sheet revision without mutating the home.
 Its primary file header must state that the file is main-authoritative, read-only in secondmate homes, must not be edited there, and that new captain-preference discoveries are routed to the main firstmate through marked status or a document pointer.
 Every propagation point converges the secondmate copy to the primary bytes; when the primary file is absent, any existing secondmate copy is quarantined and removed so absence converges too.
 The helper rejects unsafe directories, symlinked or nonordinary source or destination artifacts, and hardlinked destination files.

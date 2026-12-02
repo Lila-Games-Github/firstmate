@@ -25,7 +25,8 @@
 #
 # Source routing (see docs/sessionstart-nudge.md for the per-harness names):
 #   startup, new            full digest - this process has not taken the helm
-#   clear, compact          `--reemit` digest only when this lock owner recorded
+#   compact                read-only memory/hold replay, never startup sweeps
+#   clear                  `--reemit` digest only when this lock owner recorded
 #                           a completed full startup; otherwise a full digest,
 #                           so a startup killed mid-sweep is finished first
 #   resume, reload, fork    delegate to the nudge wrapper. Prior context is
@@ -131,7 +132,10 @@ case "$SOURCE" in
   resume|reload|fork)
     exec "$SCRIPT_DIR/fm-sessionstart-nudge.sh"
     ;;
-  clear|compact)
+  compact)
+    "$SCRIPT_DIR/fm-session-start.sh" --reemit --source compact || true
+    ;;
+  clear)
     if session_start_completed; then
       "$SCRIPT_DIR/fm-session-start.sh" --reemit --source "$SOURCE" || true
     else

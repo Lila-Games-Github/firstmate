@@ -168,43 +168,60 @@ test_safe_parser_rejects_ambiguous_and_unsafe_values() {
   pass "budget parser accepts one exact positive value and rejects malformed or unsafe inputs"
 }
 
-test_budget_accounting_reports_all_three_files_and_safe_failure() {
-  local home out rc outside
+test_budget_accounting_reports_injected_payload_and_safe_failure() {
+  local home out rc outside expected actual
   home="$TMP_ROOT/accounting-home"
   mkdir -p "$home/config" "$home/data"
-  printf '10\n' > "$home/config/startup-memory-budget"
-  printf 'abc\n' > "$home/data/captain.md"
-  printf 'abcdef\n' > "$home/data/captain-shared.md"
-
-  out=$(FM_HOME="$home" "$BUDGET" report)
-  assert_contains "$out" 'estimator=ceil(UTF-8 bytes / 3) conservative-local-estimate' \
-    "report did not name the stable estimator"
-  assert_contains "$out" 'file=data/captain.md bytes=4 estimated_tokens=2 status=present' \
-    "report did not account for captain memory"
-  assert_contains "$out" 'file=data/captain-shared.md bytes=7 estimated_tokens=3 status=present' \
-    "report did not account for shared memory"
-  assert_contains "$out" 'file=data/learnings.md bytes=0 estimated_tokens=0 status=absent' \
-    "report did not account for absent learnings"
-  assert_contains "$out" 'total_estimated_tokens=5' "report total was not the sum of all three files"
-  assert_contains "$out" 'budget_status=within-budget' "report did not classify the initial total"
-
-  printf 'abcdefabcdefabcdefabcdef\n' > "$home/data/learnings.md"
-  out=$(FM_HOME="$home" "$BUDGET" report)
-  assert_contains "$out" 'budget_status=over-budget' "report did not surface an over-budget total"
-
+  printf '7500\n' > "$home/config/startup-memory-budget"
+  printf 'SYNTHETIC_PRIVATE_PREFERENCE\n' > "$home/data/captain.md"
+  printf 'SYNTHETIC_LEGACY_SHARED\n' > "$home/data/captain-shared.md"
+  printf 'SYNTHETIC_PRIVATE_LEARNING\n' > "$home/data/learnings.md"
+  out=$(FM_HOME="$home" "$BUDGET" report) || fail "report failed"
+  assert_contains "$out" 'injected_input_count=2' "wrong inventory count"
+  assert_contains "$out" 'budget_status=within-budget' "placeholder exceeds ordinary budget"
+  assert_not_contains "$out" 'file=data/captain.md ' "legacy preference still counted as injected"
+  assert_not_contains "$out" 'file=data/learnings.md ' "legacy learning still counted as injected"
+  expected=$(FM_HOME="$home" "$ROOT/bin/fm-startup-memory.sh" emit | LC_ALL=C wc -c | tr -d '[:space:]')
+  actual=$(printf '%s\n' "$out" | awk '/^file=/{for(i=1;i<=NF;i++)if($i~/^bytes=/){sub(/^bytes=/,"",$i);sum+=$i}}END{print sum}')
+  [ "$expected" = "$actual" ] || fail "loaded $expected bytes but budget counted $actual"
+  out=$(FM_HOME="$home" "$ROOT/bin/fm-startup-memory.sh" emit)
+  assert_contains "$out" 'WORKING_RULES_REVISION=pending-d4-v1' "unapproved shared file entered sheet"
+  assert_not_contains "$out" SYNTHETIC_PRIVATE "private legacy memory leaked into prompt"
+  assert_not_contains "$out" SYNTHETIC_LEGACY_SHARED "legacy shared file inferred to be approved"
   outside="$TMP_ROOT/accounting-outside"
   printf 'outside\n' > "$outside"
-  rm -f "$home/data/captain.md"
-  ln -s "$outside" "$home/data/captain.md"
-  set +e
-  out=$(FM_HOME="$home" "$BUDGET" report 2>&1)
-  rc=$?
-  set -e
-  expect_code 2 "$rc" "unsafe memory input should fail the accounting command"
-  assert_contains "$out" 'memory file is not an ordinary regular file' \
-    "accounting failure did not identify the unsafe memory file"
-  [ "$(<"$outside")" = outside ] || fail "accounting failure changed a symlink target"
-  pass "budget accounting sums the three startup files and reports safe failures"
+  rm "$home/data/captain-shared.md"
+  ln -s "$outside" "$home/data/captain-shared.md"
+  rc=0
+  out=$(FM_HOME="$home" "$BUDGET" report 2>&1) || rc=$?
+  expect_code 2 "$rc" "unsafe injected memory must fail accounting"
+  assert_contains "$out" 'unsafe startup memory input' "unsafe input not identified"
+  [ "$(cat "$outside")" = outside ] || fail "symlink target changed"
+  pass "inventory counts exactly the loaded bytes, preserves legacy memory, and rejects unsafe inputs"
+}
+
+test_t64_budget_and_migration_coverage_reject_known_bad() {
+  local home out rc
+  home="$TMP_ROOT/t64"
+  mkdir -p "$home/config" "$home/data"
+  printf '7500\n' > "$home/config/startup-memory-budget"
+  printf '%s\n' '<!-- fm-working-rules revision=synthetic-v1 approved=2026-01-01 -->' 'SYNTHETIC APPROVED SHEET' > "$home/data/captain-shared.md"
+  FM_HOME="$home" "$BUDGET" check >/dev/null || fail "small approved sheet rejected"
+  printf '1\n' > "$home/config/startup-memory-budget"
+  rc=0
+  out=$(FM_HOME="$home" "$BUDGET" check) || rc=$?
+  expect_code 1 "$rc" "T6.4 over-budget known-bad accepted"
+  assert_contains "$out" budget_status=over-budget "missing over-budget verdict"
+  printf '%s\n' '{"source_count":2,"entries":[{"id":"synthetic-standing"},{"id":"synthetic-exception"}]}' > "$home/source.json"
+  printf '%s\n' '[{"source_id":"synthetic-standing","destination":"rules/standing.md"},{"source_id":"synthetic-exception","retired_because":"synthetic exception ended"}]' > "$home/map.json"
+  out=$("$ROOT/bin/fm-memory-migration-check.py" "$home/source.json" "$home/map.json") || fail "complete synthetic coverage rejected"
+  assert_contains "$out" 'source_count=2 observed_source_entries=2 observed_mapped_entries=2' "missing source/observed counts"
+  printf '%s\n' '[{"source_id":"synthetic-standing","destination":"rules/standing.md"}]' > "$home/map.json"
+  rc=0
+  out=$("$ROOT/bin/fm-memory-migration-check.py" "$home/source.json" "$home/map.json" 2>&1) || rc=$?
+  expect_code 1 "$rc" "T6.4 source without destination accepted"
+  assert_contains "$out" 'source entry without destination' "missing coverage failure"
+  pass "T6.4 rejects over-budget sheets and unmapped synthetic sources with observed counts"
 }
 
 new_propagation_world() {
@@ -328,9 +345,41 @@ test_primary_budget_converges_with_exact_reread_and_safe_failures() {
   pass "budget propagation converges through config push with exact rereads, absence, and safe rejection"
 }
 
+test_t66_shared_sheet_revision_reaches_secondmate() {
+  local world="$TMP_ROOT/sheet-propagation" rec root home sm fakebin out before
+  mkdir -p "$world"
+  rec=$(new_propagation_world "$world")
+  root=${rec%%|*}; rec=${rec#*|}; home=${rec%%|*}; sm=${rec#*|}
+  fakebin=$(make_fake_toolchain "$world")
+  printf '7500\n' > "$home/config/startup-memory-budget"
+  before=$(FM_HOME="$sm" "$ROOT/bin/fm-startup-memory.sh" emit)
+  assert_contains "$before" 'WORKING_RULES_REVISION=pending-d4-v1' "unsynced control already has revision"
+  printf '%s\n' '<!-- fm-working-rules revision=synthetic-sync-v2 approved=2026-01-01 -->' \
+    'main-authoritative; read-only in secondmate homes; must not be edited there.' \
+    'Changes go to main firstmate via marked status and document pointer.' \
+    'SYNTHETIC SHEET CONTENT' > "$home/data/captain-shared.md"
+  run_config_push "$root" "$home" "$fakebin" "$world/tmux.log" >/dev/null || fail "shared-preference sync failed"
+  cmp "$home/data/captain-shared.md" "$sm/data/captain-shared.md" || fail "shared sheet bytes differ"
+  out=$(FM_HOME="$sm" FM_ROOT_OVERRIDE="$root" PATH="$fakebin:$BASE_PATH" \
+    "$ROOT/bin/fm-session-start.sh" --reemit --source compact)
+  assert_contains "$out" 'WORKING_RULES_REVISION=synthetic-sync-v2' "secondmate replay has stale sheet revision"
+  [ "$(printf '%s\n' "$out" | grep -c '^WORKING_RULES_REVISION=')" -eq 1 ] || fail "sheet repeated during secondmate replay"
+  [ ! -w "$sm/data/captain-shared.md" ] || fail "synced sheet is writable"
+  pass "T6.6 shared-preference sync changes unsynced control into same-revision secondmate replay"
+}
+
+if [ "${FM_STARTUP_MEMORY_TEST_ONLY:-}" = delivery ]; then
+  test_budget_accounting_reports_injected_payload_and_safe_failure
+  test_t64_budget_and_migration_coverage_reject_known_bad
+  test_t66_shared_sheet_revision_reaches_secondmate
+  exit 0
+fi
+
 test_primary_bootstrap_materializes_visible_default
 test_safe_parser_rejects_ambiguous_and_unsafe_values
-test_budget_accounting_reports_all_three_files_and_safe_failure
+test_budget_accounting_reports_injected_payload_and_safe_failure
+test_t64_budget_and_migration_coverage_reject_known_bad
+test_t66_shared_sheet_revision_reaches_secondmate
 test_primary_budget_converges_with_exact_reread_and_safe_failures
 
 echo '# all fm-startup-memory-budget tests passed'

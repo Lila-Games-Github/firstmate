@@ -5,8 +5,7 @@
 # producing ONE ordered digest, so a session starts in one or two turns
 # instead of the six-plus separate reads the old docs required: run
 # fm-bootstrap.sh, then separately read data/projects.md, data/secondmates.md,
-# data/captain.md, data/captain-shared.md, data/captain-questions.md,
-# data/learnings.md, then run
+# the injected memory inventory and data/captain-questions.md, then run
 # fm-lock.sh, fm-wake-drain.sh, then read data/backlog.md, every state/*.meta,
 # and every state/*.status.
 # Every one of those reads is UNCONDITIONAL at every session start, so they
@@ -27,6 +26,7 @@
 # ORDERING, and why LOCK now runs before BOOTSTRAP (the old AGENTS.md order
 # was bootstrap-then-lock):
 #
+#   0. memory        - read-only sheet and index before any slow startup work.
 #   1. lock          - acquire the per-home session lock FIRST, before any
 #                       mutating step runs.
 #   2. bootstrap      - home-local stale Herdr projection cleanup runs only
@@ -55,10 +55,9 @@
 #                       read-only option.
 #   7. network checks - the result of the deferred network stage started back at
 #                       step 1, harvested WITHOUT waiting for it.
-#   8. context digest - data/projects.md, data/secondmates.md, data/captain.md,
+#   8. context digest - data/projects.md, data/secondmates.md,
 #                       the original-source authority view from fm-owner-authority.py,
-#                       data/captain-shared.md, data/captain-questions.md,
-#                       data/learnings.md: read-only, always safe, always runs.
+#                       data/captain-questions.md: read-only, always safe.
 #   9. closing reminder - prints the context-specific watcher next step; this
 #                       script points back to the emitted harness supervision
 #                       block and deliberately never arms the watcher itself.
@@ -88,22 +87,9 @@
 # PROGRESS" and names exactly which checks are not yet confirmed, instead of
 # waiting for them. It never reports an unconfirmed check as passed.
 #
-# ORDERING, and why FLEET STATE now runs before CONTEXT: this digest is
-# delivered through a harness that truncates an oversized payload from the TAIL,
-# and it has really been truncated in practice - a 70KB digest arrived as lines
-# 1-435 of 578, cutting off eight lines before the live-task inventory. What a
-# truncated tail drops must therefore be the CHEAPEST thing to lose. Curated
-# memory is stable session to session, is already governed by a captain-set
-# budget (config/startup-memory-budget), and is recoverable with one targeted
-# read; live fleet identity - which tasks exist, their windows, worktrees,
-# backends, and endpoint liveness - changes every session and is exactly what
-# recovery depends on. So fleet state goes first and the memory files absorb the
-# truncation. The read-once contract moves ahead of both for the same reason: a
-# contract that only arrives after the payload it governs is the first thing a
-# truncated digest loses, and it carries the truncation caveat that keeps it
-# honest when a stage below it never ran.
-# The LOCK/BOOTSTRAP/WAKE-QUEUE safety preamble keeps its order: it establishes
-# mutation authority and this turn's work queue before anything else is read.
+# The sheet and memory index lead the output because bootstrap can time out.
+# The safety preamble and live fleet state follow; legacy memory stays on demand.
+# The read-once contract precedes the bulky fleet and context sections it covers.
 #
 # On a Pi primary, the supervision-block step also checks whether Pi's two
 # tracked primary extensions are loaded and prints a PI_WATCH_EXTENSION
@@ -213,6 +199,10 @@
 #             proceeds, while a lock another live session took meanwhile still
 #             produces the ordinary read-only path.
 #
+#   --source compact replays only current memory, holds, and any required Pi
+#             instruction refresh. It is read-only even after an incomplete
+#             startup; explicitly finish an incomplete startup separately.
+#
 #   --source  The native session-open source, supplied only by
 #             fm-sessionstart-run.sh. A genuine `startup` that owns the active
 #             session lock records AGENTS.md's SHA-256 baseline only after the
@@ -267,7 +257,7 @@ done
 # The ordered stage list is the contract behind the truncation banner: the child
 # names the stage it is entering, and the parent reports every stage at or after
 # that one as never emitted. Keep it in the exact order the digest prints.
-SESSION_START_STAGES='lock bootstrap wake-queue supervision-instructions read-once fleet-state network-checks context next-step'
+SESSION_START_STAGES='memory lock bootstrap wake-queue supervision-instructions read-once fleet-state network-checks context next-step'
 
 stage() {  # <stage-name>: breadcrumb for the parent's truncation banner
   [ -n "${FM_SESSION_START_STAGE_FILE:-}" ] || return 0
@@ -335,7 +325,104 @@ if [ -z "${FM_SESSION_START_STAGE_FILE:-}" ]; then
   exit 0
 fi
 
+stage memory
+if ! FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" "$SCRIPT_DIR/fm-startup-memory.sh" emit; then
+  printf 'STARTUP MEMORY INVALID: inspect the reported input before acting.\n'
+fi
+
 PRIMARY_HARNESS=$("$SCRIPT_DIR/fm-harness.sh" 2>/dev/null || printf unknown)
+
+RULE='================================================================================'
+SUBRULE='--------------------------------------------------------------------------------'
+
+section() { printf '\n%s\n%s\n%s\n' "$RULE" "$1" "$RULE"; }
+subsection() { printf '\n%s\n%s\n' "$1" "$SUBRULE"; }
+
+hash_file_sha256() {
+  local file=$1 digest
+  [ -f "$file" ] || return 1
+  if command -v shasum >/dev/null 2>&1; then
+    digest=$(shasum -a 256 "$file" 2>/dev/null | awk '
+      length($1) == 64 && $1 !~ /[^[:xdigit:]]/ { print "sha256:" $1; found=1; exit }
+      END { if (!found) exit 1 }
+    ') && [ -n "$digest" ] && { printf '%s\n' "$digest"; return 0; }
+  fi
+  if command -v sha256sum >/dev/null 2>&1; then
+    digest=$(sha256sum "$file" 2>/dev/null | awk '
+      length($1) == 64 && $1 !~ /[^[:xdigit:]]/ { print "sha256:" $1; found=1; exit }
+      END { if (!found) exit 1 }
+    ') && [ -n "$digest" ] && { printf '%s\n' "$digest"; return 0; }
+  fi
+  return 1
+}
+
+# The baseline describes instructions this true session started with, not the
+# most recently emitted instructions. It is intentionally immutable for this
+# lock owner: every later stale-context rebuild needs the current file again.
+write_agents_baseline() {  # <lock-pid> <agents-hash>
+  local lock_pid=$1 agents_hash=$2 tmp
+  [ -n "$lock_pid" ] && [ -n "$agents_hash" ] || return 1
+  tmp=$(mktemp "$STATE/.session-start-agents-baseline.XXXXXX" 2>/dev/null) || return 1
+  if printf '%s\n%s\n' "$lock_pid" "$agents_hash" > "$tmp" 2>/dev/null \
+    && mv -f "$tmp" "$AGENTS_BASELINE_FILE" 2>/dev/null; then
+    return 0
+  fi
+  rm -f "$tmp" 2>/dev/null || true
+  return 1
+}
+
+agents_baseline_drifted() {  # <rebuilding-session-pid>
+  local lock_pid=$1 baseline_pid baseline_hash current_hash
+  [ -f "$AGENTS_BASELINE_FILE" ] && [ ! -L "$AGENTS_BASELINE_FILE" ] || return 0
+  baseline_pid=$(sed -n '1p' "$AGENTS_BASELINE_FILE" 2>/dev/null || true)
+  baseline_hash=$(sed -n '2p' "$AGENTS_BASELINE_FILE" 2>/dev/null || true)
+  current_hash=$(hash_file_sha256 "$FM_ROOT/AGENTS.md" 2>/dev/null || true)
+  [ -n "$current_hash" ] || return 0
+  [ "$baseline_pid" = "$lock_pid" ] && [ "$baseline_hash" = "$current_hash" ] && return 1
+  return 0
+}
+
+# Only run-tier source pairs with both a stale native instruction cache and a
+# working Firstmate delivery path arrive here. Claude fresh-reads on reset, and
+# Codex has no tracked interactive reset delivery path.
+agents_refresh_required() {  # <rebuilding-session-pid>
+  local lock_pid=$1
+  case "$PRIMARY_HARNESS:$SESSION_SOURCE" in
+    pi:compact|pi-signed:compact) ;;
+    *) return 1 ;;
+  esac
+  agents_baseline_drifted "$lock_pid"
+}
+
+print_agents_refresh_if_required() {  # <rebuilding-session-pid>
+  local lock_pid=$1
+  agents_refresh_required "$lock_pid" || return 0
+  section "CURRENT AGENTS.md - INSTRUCTION REFRESH"
+  if [ -f "$FM_ROOT/AGENTS.md" ]; then
+    cat <<'EOF'
+The complete on-disk AGENTS.md below supersedes the instruction copy this session
+started with. Apply it as the current Firstmate instruction contract.
+
+EOF
+    cat "$FM_ROOT/AGENTS.md"
+  else
+    printf 'The original AGENTS.md baseline no longer matches, but the current file is absent.\n'
+  fi
+}
+
+# Compaction reloads current evidence without taking the helm again. In
+# particular, do this before sourcing helpers that create state directories.
+if [ "$SESSION_SOURCE" = compact ]; then
+  section "SESSION START (CONTEXT RE-EMIT) - $FM_HOME"
+  printf 'Read-only compaction replay: startup sweeps are NOT repeated.\n'
+  print_agents_refresh_if_required "$(fm_harness_ancestry_pid 2>/dev/null || true)"
+  if ! FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/fm-startup-memory.sh" holds; then
+    printf 'HOLD VIEW INVALID: reconcile the reported source before acting.\n'
+  fi
+  printf 'Compaction replay complete; wake records and startup completion remain unchanged.\n'
+  exit 0
+fi
 
 # shellcheck source=bin/fm-backend.sh
 . "$SCRIPT_DIR/fm-backend.sh"
@@ -364,12 +451,6 @@ case "$STATUS_TAIL" in ''|*[!0-9]*) STATUS_TAIL=5 ;; esac
 QUEUED_LIMIT=${FM_SESSION_START_QUEUED_LIMIT:-20}
 case "$QUEUED_LIMIT" in ''|*[!0-9]*|0) QUEUED_LIMIT=20 ;; esac
 BACKLOG_FIELDS=blocked_by,hold_kind,hold_reason
-
-RULE='================================================================================'
-SUBRULE='--------------------------------------------------------------------------------'
-
-section() { printf '\n%s\n%s\n%s\n' "$RULE" "$1" "$RULE"; }
-subsection() { printf '\n%s\n%s\n' "$1" "$SUBRULE"; }
 
 # print_file_or_absent <path> <label>: full contents under a labeled
 # subsection, or an explicit ABSENT marker. Absence is semantically
@@ -540,78 +621,6 @@ print_status_tail() {
   while IFS= read -r line || [ -n "$line" ]; do
     fm_cap_line "$line"
   done < <(tail -n "$STATUS_TAIL" "$status")
-}
-
-hash_file_sha256() {
-  local file=$1 digest
-  [ -f "$file" ] || return 1
-  if command -v shasum >/dev/null 2>&1; then
-    digest=$(shasum -a 256 "$file" 2>/dev/null | awk '
-      length($1) == 64 && $1 !~ /[^[:xdigit:]]/ { print "sha256:" $1; found=1; exit }
-      END { if (!found) exit 1 }
-    ') && [ -n "$digest" ] && { printf '%s\n' "$digest"; return 0; }
-  fi
-  if command -v sha256sum >/dev/null 2>&1; then
-    digest=$(sha256sum "$file" 2>/dev/null | awk '
-      length($1) == 64 && $1 !~ /[^[:xdigit:]]/ { print "sha256:" $1; found=1; exit }
-      END { if (!found) exit 1 }
-    ') && [ -n "$digest" ] && { printf '%s\n' "$digest"; return 0; }
-  fi
-  return 1
-}
-
-# The baseline describes instructions this true session started with, not the
-# most recently emitted instructions. It is intentionally immutable for this
-# lock owner: every later stale-context rebuild needs the current file again.
-write_agents_baseline() {  # <lock-pid> <agents-hash>
-  local lock_pid=$1 agents_hash=$2 tmp
-  [ -n "$lock_pid" ] && [ -n "$agents_hash" ] || return 1
-  tmp=$(mktemp "$STATE/.session-start-agents-baseline.XXXXXX" 2>/dev/null) || return 1
-  if printf '%s\n%s\n' "$lock_pid" "$agents_hash" > "$tmp" 2>/dev/null \
-    && mv -f "$tmp" "$AGENTS_BASELINE_FILE" 2>/dev/null; then
-    return 0
-  fi
-  rm -f "$tmp" 2>/dev/null || true
-  return 1
-}
-
-agents_baseline_drifted() {  # <rebuilding-session-pid>
-  local lock_pid=$1 baseline_pid baseline_hash current_hash
-  [ -f "$AGENTS_BASELINE_FILE" ] && [ ! -L "$AGENTS_BASELINE_FILE" ] || return 0
-  baseline_pid=$(sed -n '1p' "$AGENTS_BASELINE_FILE" 2>/dev/null || true)
-  baseline_hash=$(sed -n '2p' "$AGENTS_BASELINE_FILE" 2>/dev/null || true)
-  current_hash=$(hash_file_sha256 "$FM_ROOT/AGENTS.md" 2>/dev/null || true)
-  [ -n "$current_hash" ] || return 0
-  [ "$baseline_pid" = "$lock_pid" ] && [ "$baseline_hash" = "$current_hash" ] && return 1
-  return 0
-}
-
-# Only run-tier source pairs with both a stale native instruction cache and a
-# working Firstmate delivery path arrive here. Claude fresh-reads on reset, and
-# Codex has no tracked interactive reset delivery path.
-agents_refresh_required() {  # <rebuilding-session-pid>
-  local lock_pid=$1
-  case "$PRIMARY_HARNESS:$SESSION_SOURCE" in
-    pi:compact|pi-signed:compact) ;;
-    *) return 1 ;;
-  esac
-  agents_baseline_drifted "$lock_pid"
-}
-
-print_agents_refresh_if_required() {  # <rebuilding-session-pid>
-  local lock_pid=$1
-  agents_refresh_required "$lock_pid" || return 0
-  section "CURRENT AGENTS.md - INSTRUCTION REFRESH"
-  if [ -f "$FM_ROOT/AGENTS.md" ]; then
-    cat <<'EOF'
-The complete on-disk AGENTS.md below supersedes the instruction copy this session
-started with. Apply it as the current Firstmate instruction contract.
-
-EOF
-    cat "$FM_ROOT/AGENTS.md"
-  else
-    printf 'The original AGENTS.md baseline no longer matches, but the current file is absent.\n'
-  fi
 }
 
 AGENTS_START_HASH=
@@ -811,8 +820,9 @@ cat <<'EOF'
 Everything below is printed in full for this session start: every state/*.meta,
 a compact data/backlog.md listing, a bounded tail of every state/*.status,
 a bounded unresolved learning-candidate summary when present, data/projects.md,
-data/secondmates.md, data/captain.md, data/captain-shared.md,
-data/captain-questions.md, and data/learnings.md.
+data/secondmates.md, data/captain-questions.md, and the injected sheet/index.
+Legacy data/captain.md and data/learnings.md remain on-demand sources; they
+were not read by this digest.
 Do NOT re-read any of them after reading this digest, and do NOT bulk-read
 data/backlog.md or state/*.status: re-reading everything defeats the entire
 point of this command.
@@ -971,14 +981,11 @@ stage context
 section "CONTEXT"
 print_file_or_absent "$DATA/projects.md" "data/projects.md"
 print_file_or_absent "$DATA/secondmates.md" "data/secondmates.md"
-print_file_or_absent "$DATA/captain.md" "data/captain.md"
 subsection "Explicit owner authority (bin/fm-owner-authority.py)"
 if ! "$SCRIPT_DIR/fm-owner-authority.py" --data "$DATA" render 2>&1; then
   printf 'OWNER AUTHORITY INVALID: do not rely on a summary or infer a grant; repair the reported source evidence.\n'
 fi
-print_file_or_absent "$DATA/captain-shared.md" "data/captain-shared.md (shared, main-authoritative, read-only in secondmate homes)"
 print_file_or_absent "$DATA/captain-questions.md" "data/captain-questions.md"
-print_file_or_absent "$DATA/learnings.md" "data/learnings.md"
 
 # The guard owns reminder counts and the startup baseline. A lock-refused
 # session and a re-emission may inspect the numbers but must not advance that baseline.

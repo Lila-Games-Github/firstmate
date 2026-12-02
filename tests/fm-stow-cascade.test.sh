@@ -125,13 +125,13 @@ value_in() { # <stanza> <key>
 test_budget_is_enforced_per_home_and_never_summed() {
   local primary a b out sa sb
   primary=$(new_primary per-home)
-  a=$(new_home over-budget 10)
-  b=$(new_home within-budget 10)
-  # Home A alone exceeds its own 10-token allowance.
-  printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > "$a/data/captain.md"
+  a=$(new_home over-budget 100)
+  b=$(new_home within-budget 100)
+  # Home A alone exceeds its own 100-token allowance.
+  printf '%0300d\n' 0 > "$a/data/memory-index.md"
   # Home B is comfortably inside the same allowance, and would only look
   # over-budget if the cascade added another home's total to its own.
-  printf '%s\n' 'bbbbbb' > "$b/data/captain.md"
+  printf '%s\n' 'bbbbbb' > "$b/data/memory-index.md"
   {
     local_record over-budget "$a"
     local_record within-budget "$b"
@@ -143,13 +143,13 @@ test_budget_is_enforced_per_home_and_never_summed() {
   sa=$(stanza "$out" over-budget)
   sb=$(stanza "$out" within-budget)
 
-  [ "$(value_in "$sa" effective_budget_tokens)" = 10 ] \
+  [ "$(value_in "$sa" effective_budget_tokens)" = 100 ] \
     || fail "over-budget home did not report its own allowance"
-  [ "$(value_in "$sb" effective_budget_tokens)" = 10 ] \
+  [ "$(value_in "$sb" effective_budget_tokens)" = 100 ] \
     || fail "within-budget home did not report its own allowance"
-  [ "$(value_in "$sa" total_estimated_tokens)" = 13 ] \
+  [ "$(value_in "$sa" total_estimated_tokens)" = "$(value_in "$(FM_HOME="$a" "$ROOT/bin/fm-startup-memory-budget.sh" report)" total_estimated_tokens)" ] \
     || fail "over-budget home total was not its own files: $(value_in "$sa" total_estimated_tokens)"
-  [ "$(value_in "$sb" total_estimated_tokens)" = 3 ] \
+  [ "$(value_in "$sb" total_estimated_tokens)" = "$(value_in "$(FM_HOME="$b" "$ROOT/bin/fm-startup-memory-budget.sh" report)" total_estimated_tokens)" ] \
     || fail "within-budget home total was not its own files: $(value_in "$sb" total_estimated_tokens)"
   [ "$(value_in "$sa" budget_status)" = over-budget ] \
     || fail "the over-budget home was not classified against its own allowance"
@@ -254,8 +254,8 @@ test_transport_routes_by_placement_and_liveness() {
 test_receipt_facts_are_complete_and_show_before_and_after() {
   local primary home before after s
   primary=$(new_primary receipt)
-  home=$(new_home receipt-home 20)
-  printf '%s\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' > "$home/data/captain.md"
+  home=$(new_home receipt-home 100)
+  printf '%0300d\n' 0 > "$home/data/memory-index.md"
   printf '%s\n' 'bbbbbb' > "$home/data/learnings.md"
   local_record receipt-home "$home" > "$primary/data/secondmates.md"
 
@@ -268,7 +268,7 @@ test_receipt_facts_are_complete_and_show_before_and_after() {
   [ "$(value_in "$s" budget_report)" = ok ] || fail "receipt stanza lacks an accounting outcome"
   [ -n "$(value_in "$s" transport)" ] || fail "receipt stanza lacks a transport"
   local file
-  for file in captain.md captain-shared.md learnings.md; do
+  for file in captain-shared.md memory-index.md; do
     assert_contains "$s" "file=data/$file " "receipt stanza lacks a per-file action input for $file"
   done
   [ "$(value_in "$s" budget_status)" = over-budget ] \
@@ -276,7 +276,7 @@ test_receipt_facts_are_complete_and_show_before_and_after() {
 
   # Curation shrinks this home's editable memory; the same command is the
   # after-pass, so before and after totals come from one accounting contract.
-  printf '%s\n' 'aaa' > "$home/data/captain.md"
+  printf '%s\n' 'aaa' > "$home/data/memory-index.md"
   set +e
   after=$(run_cascade "$primary")
   set -e
@@ -320,7 +320,7 @@ test_a_slow_remote_is_bounded_and_the_rest_still_report() {
   s=$(stanza "$out" bounded-local)
   [ "$(value_in "$s" budget_report)" = ok ] \
     || fail "the healthy home was blocked by the unanswered one"
-  [ "$(value_in "$s" total_estimated_tokens)" = 3 ] \
+  [ "$(value_in "$s" total_estimated_tokens)" = "$(value_in "$(FM_HOME="$home" "$ROOT/bin/fm-startup-memory-budget.sh" report)" total_estimated_tokens)" ] \
     || fail "the healthy home's own accounting was lost"
   expect_code 3 "$rc" "a reported per-home exception should be distinguishable from a clean sweep"
   assert_contains "$out" 'exceptions=1' "the sweep did not count the unreachable home"
