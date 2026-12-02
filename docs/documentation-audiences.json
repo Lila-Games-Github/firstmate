@@ -145,6 +145,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/owner-authority/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/diagnostic-reasoning/SKILL.md",
       "audience": "agent-runtime"
     },
@@ -603,6 +607,10 @@
     {
       "path": "docs/examples/pr-merge-policy.json",
       "audience": "operator-example"
+    },
+    {
+      "path": "docs/verification/owner-authority.md",
+      "audience": "maintainer-verification"
     }
   ]
 }

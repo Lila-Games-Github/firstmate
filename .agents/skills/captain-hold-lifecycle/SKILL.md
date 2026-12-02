@@ -16,6 +16,8 @@ The agent performs the semantic inventory because scripts must not infer captain
 
 ## Policy
 
+Before holding work because of an owner instruction, apply the [owner-authority](../owner-authority/SKILL.md) evidence procedure.
+
 Every unresolved question that belongs to the captain and is discovered while producing, reading, presenting, or ending an investigation or visual review must be carried by a captain-held task in the authoritative backlog of the home that owns the originating work before that work or review may be treated as complete.
 Prefer holding the work item the question gates over minting a new row; create a new task only when no work item exists to hold.
 Put the question and its options in the hold reason, and keep one held task per genuine gate: a multi-question review is one held task pointing at its report, not a row per question. Represent that task with exactly one board card that consolidates its questions and options; never fan one task id into duplicate same-key cards.

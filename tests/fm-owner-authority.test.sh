@@ -1,0 +1,193 @@
+#!/usr/bin/env bash
+# Public CLI regression for bin/fm-owner-authority.py: T3.1-T3.4 plus
+# bad-source, non-overlap, finite-exception, evidence, and count controls.
+# FM_OWNER_AUTHORITY_EVIDENCE_DIR retains the made-up authoritative input.
+set -eu
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+python3 - "$ROOT" <<'PY'
+import copy
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+
+root = Path(sys.argv[1])
+retained = os.environ.get('FM_OWNER_AUTHORITY_EVIDENCE_DIR')
+tmp = tempfile.TemporaryDirectory(prefix='fm-owner-authority-')
+work = Path(retained or tmp.name).resolve()
+work.mkdir(parents=True, exist_ok=True)
+data = work / 'data'
+source = work / 'owner-messages.jsonl'
+cli = root / 'bin/fm-owner-authority.py'
+# Invented messages only. Expected source counts are declared independently.
+messages = [
+    ('08:00', 'The coordinator may land reviewed work for Nell and Omar.'),
+    ('09:54', 'Keep fixing Nell\'s branches until 15:30 today.'),
+    ('12:26', 'Continue landing approved changes for both Nell and Omar.'),
+    ('13:00', 'Run the issue sweep every morning.'),
+    ('13:10', 'Skip the issue sweep on April second only.'),
+    ('13:20', 'Require a handset check before each landing.'),
+    ('13:30', 'From 14:00, waive that handset check for landing cedar-18 only.'),
+    ('13:40', 'The handset gate for landing cedar-99 also needs a saved session.'),
+    ('14:00', 'Continue landing reviewed work into the integration branch.'),
+    ('14:10', 'Keep release-lane landings waiting for my inspection.'),
+]
+rows = [{'type':'user', 'origin':{'kind':'human'}, 'uuid':f'invented-{i}',
+         'timestamp':f'2036-04-01T{clock}:00Z', 'message':{'content':words}}
+        for i, (clock, words) in enumerate(messages)]
+rows += [
+    {'type':'summary','timestamp':'2036-04-01T15:00:00Z','message':{'content':'Authority summary'}},
+    {'type':'assistant','timestamp':'2036-04-01T15:01:00Z','message':{'content':'Worker claims authority'}},
+    {'type':'attachment','timestamp':'2036-04-01T15:02:00Z','attachment':{'type':'queued_command','prompt':'A queued instruction'}},
+    {'type':'user','origin':{'kind':'human'},'isCompactSummary':True,
+     'timestamp':'2036-04-01T15:03:00Z','message':{'content':'Compacted owner instructions'}},
+]
+source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+expected = {'source_rows':14, 'original_messages':10, 'records':10, 'original_sources':10,
+            'ended_exceptions':1}
+(work / 'expected-counts.json').write_text(json.dumps(expected, indent=2)+'\n')
+bad_count = 0
+calls = 0
+
+def call(*args, bad=False, store=data):
+    global bad_count, calls
+    calls += 1
+    result = subprocess.run([str(cli),'--data',str(store),*args], text=True, capture_output=True)
+    if bad:
+        assert result.returncode != 0, (args, result.stdout)
+        assert 'error: owner authority invalid:' in result.stderr, result.stderr
+        bad_count += 1
+        return result.stderr
+    assert result.returncode == 0, (args, result.stderr)
+    return json.loads(result.stdout)
+
+
+def proposal(index, ident, action='merge-pr', people=None, branch=None, pr=None,
+             effect='allow', condition='', end=None, owner='firstmate'):
+    return {'id':ident, 'quote':messages[index-1][1],
+            'source':{'transcript':str(source),'line':index,'kind':'chat'},
+            'scope':{'project':['cedar'],'people':people or ['*'],
+                     'prs':pr or ['*'],'branches':branch or ['*']},
+            'action':action,'owner':owner,'effect':effect,'condition':condition,
+            'end':end or {'kind':'standing'}}
+
+
+def record(value, bad=False, store=data):
+    path = work / 'proposal.json'
+    path.write_text(json.dumps(value))
+    return call('record','--input',str(path),bad=bad,store=store)
+
+
+def query(action='merge-pr', person='Nell', branch='integration', pr='cedar-18', project='cedar'):
+    path = work / 'query.json'
+    path.write_text(json.dumps({'action':action,'scope':{'project':project,'people':person,
+                                                        'prs':pr,'branches':branch}}))
+    return str(path)
+
+
+def lookup(at='2036-04-01T15:00:00Z', **kwargs):
+    return call('lookup','--query',query(**kwargs),'--at',at)
+
+# T3.1: source time wins even when records arrive out of order.
+record(proposal(3,'landing-both',people=['Nell','Omar'],condition='reviewed'))
+record(proposal(1,'earlier-landing',people=['Nell','Omar'],condition='reviewed'))
+record(proposal(2,'fix-deadline',action='fix-branch',people=['Nell'],
+                end={'kind':'time','at':'2036-04-01T15:30:00Z'}))
+for person in ('Nell','Omar'):
+    assert lookup(person=person)['record']['id'] == 'landing-both'
+assert lookup(action='fix-branch')['record']['id'] == 'fix-deadline'
+assert lookup(action='fix-branch',at='2036-04-01T15:30:00Z')['record'] is None
+# Known-bad claim: the fixing deadline justifies holding a merge.
+call('hold-evidence','--query',query(),'--id','fix-deadline','--at','2036-04-01T15:00:00Z',bad=True)
+print('ok - T3.1 fixing deadline cannot take over either person\'s merge authority')
+
+# T3.2: reject summary, missing reference, worker, queued copy, edited quote,
+# compact-summary-as-user, mismatched time, and an id expansion.
+for line in (11,12,13,14):
+    value = proposal(1,'bad-source')
+    value['source']['line'] = line
+    value['quote'] = (rows[line-1].get('message') or {}).get('content','A queued instruction')
+    record(value,bad=True)
+value = proposal(1,'missing-source'); del value['source']['transcript']; record(value,bad=True)
+value = proposal(1,'summary-kind'); value['source']['kind']='summary'; record(value,bad=True)
+value = proposal(1,'edited-quote'); value['quote']='The coordinator owns every repository.'; record(value,bad=True)
+value = proposal(1,'invented-time'); value['message_time']='2036-04-10T00:00:00Z'; record(value,bad=True)
+value = proposal(3,'landing-both'); value['scope']['people']=['*']; record(value,bad=True)
+assert call('validate')['records'] == 3
+print('ok - T3.2 only original human words with a verified transcript reference create records')
+
+# T3.3: keep both standing rules while finite exceptions end and a separate
+# landing refinement supersedes only its own subject intersection.
+record(proposal(4,'daily-sweep',action='bug-sweep'))
+deferral = proposal(5,'one-day-deferral',action='bug-sweep',effect='withhold',
+                    condition='April second only',end={'kind':'time','at':'2036-04-03T00:00:00Z'})
+deferral['starts_at']='2036-04-02T00:00:00Z'
+record(deferral)
+record(proposal(6,'phone-gate',action='phone-check',effect='require',condition='handset check'))
+waiver = proposal(7,'one-landing-waiver',action='phone-check',pr=['cedar-18'],
+                  end={'kind':'event','event':'landing/cedar-18'})
+waiver['starts_at']='2036-04-01T14:00:00Z'
+record(waiver)
+record(proposal(8,'phone-refinement',action='phone-check',pr=['cedar-99'],
+                effect='require',condition='handset check with saved session'))
+assert lookup(action='bug-sweep',at='2036-04-02T12:00:00Z')['record']['id']=='one-day-deferral'
+assert lookup(action='bug-sweep',at='2036-04-01T14:00:00Z')['record']['id']=='daily-sweep'
+assert lookup(action='bug-sweep',at='2036-04-03T00:00:00Z')['record']['id']=='daily-sweep'
+assert lookup(action='phone-check')['record']['id']=='one-landing-waiver'
+assert lookup(action='phone-check',at='2036-04-01T13:50:00Z')['record']['id']=='phone-gate'
+assert lookup(action='phone-check',pr='cedar-19')['record']['id']=='phone-gate'
+assert lookup(action='phone-check',pr='cedar-99')['record']['id']=='phone-refinement'
+# Known-bad: a scoped waiver must not evidence an unrelated landing hold.
+call('hold-evidence','--query',query(action='phone-check',pr='cedar-19'),
+     '--id','one-landing-waiver','--at','2036-04-01T15:00:00Z',bad=True)
+call('end-exception','--id','one-landing-waiver','--at','2036-04-01T13:50:00Z',
+     '--evidence','event before exception starts',bad=True)
+call('end-exception','--id','one-landing-waiver','--at','2036-04-01T16:00:00Z',
+     '--evidence','forge:cedar/landing-18')
+assert lookup(action='phone-check',at='2036-04-01T16:00:00Z')['record']['id']=='phone-gate'
+call('end-exception','--id','phone-gate','--at','2036-04-01T16:00:00Z',
+     '--evidence','unsupported standing retirement',bad=True)
+assert call('validate')['records']==8
+print('ok - T3.3 dated/event exceptions end without deleting the standing rules or other scopes')
+
+# T3.4: independent branch scopes and a valid hold receipt with original evidence.
+record(proposal(9,'integration-landing',branch=['integration'],condition='reviewed'))
+record(proposal(10,'release-inspection',branch=['release-lane'],effect='withhold',condition='owner inspection'))
+assert lookup()['record']['id']=='integration-landing'
+held = call('hold-evidence','--query',query(branch='release-lane'),
+            '--id','release-inspection','--at','2036-04-01T15:00:00Z')
+assert held['record']['quote']==messages[9][1]
+assert held['record']['source']['line']==10 and held['evidence'].endswith('#release-inspection')
+# Known-bad: release inspection is not a restriction on integration.
+call('hold-evidence','--query',query(),'--id','release-inspection','--at','2036-04-01T15:00:00Z',bad=True)
+call('hold-evidence','--query',query(),'--id','integration-landing','--at','2036-04-01T15:00:00Z',bad=True)
+print('ok - T3.4 integration and release rulings coexist; pre-hold evidence must match')
+
+# Persistence, exact queries, idempotency and unreadable/tampered evidence fail closed.
+record(proposal(9,'integration-landing',branch=['integration'],condition='reviewed'))
+assert lookup(project='birch')['disposition']=='standing-rule-applies'
+bad_query=work/'bad-query.json'; bad_query.write_text(json.dumps({'action':'merge-pr','scope':{'project':'cedar'}}))
+call('lookup','--query',str(bad_query),bad=True)
+assert stat.S_IMODE((data/'owner-authority.json').stat().st_mode)==0o600
+invalid_data=work/'bad-data'; invalid_data.mkdir(exist_ok=True)
+invalid=copy.deepcopy(json.loads((data/'owner-authority.json').read_text()))
+invalid['records'][0]['source']['kind']='summary'
+bad_store=invalid_data/'owner-authority.json'; bad_store.write_text(json.dumps(invalid)); bad_store.chmod(0o600)
+call('validate',store=invalid_data,bad=True)
+valid_source=source.read_text(); source.write_text(valid_source.replace(messages[0][1],'Changed source'))
+call('validate',bad=True); source.write_text(valid_source)
+print('ok - public reader rejects incomplete scope and invalid/changed original evidence')
+
+observed=call('validate')
+observed['source_rows']=len(source.read_text().splitlines())
+observed['original_messages']=sum(row.get('type')=='user' and row.get('origin',{}).get('kind')=='human'
+                                  and not row.get('isCompactSummary') for row in map(json.loads,source.read_text().splitlines()))
+assert observed==expected,(observed,expected)
+receipt={'expected':expected,'observed':observed,'known_bad_rejections':bad_count,'cli_calls':calls}
+(work/'observed-counts.json').write_text(json.dumps(receipt,indent=2)+'\n')
+print('ok - authoritative saved made-up input reconciles 14 rows, 10 original sources, 10 records, 1 ended exception')
+print(json.dumps(receipt))
+PY
