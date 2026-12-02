@@ -3,6 +3,8 @@
 set -eu
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/wake-outcome-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/wake-outcome-helpers.sh"
 
 if [ "${FM_SKIP_TESTFARM:-}" = 1 ] && [ "${FM_LANDING_QUEUE_TEST_ONLY:-}" != spec ]; then
   printf '%s\n' 'skip: landing queue compatibility checks require the private testfarm checkout'
@@ -902,6 +904,7 @@ ack_delivered() {
   sequence=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through \([0-9][0-9]*\) --recovery-generation .*$/\1/p' "$err")
   generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$err")
   [ -n "$sequence" ] && [ -n "$generation" ] || return 0
+  dispose_claimed_wakes "$CASE/home/state" main || fail "fixture outcome recording failed"
   FM_HOME="$CASE/home" FM_STATE_OVERRIDE="$CASE/home/state" "$ROOT/bin/fm-wake-drain.sh" \
     --ack-through "$sequence" --recovery-generation "$generation" >/dev/null 2>&1
 }

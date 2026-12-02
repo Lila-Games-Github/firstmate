@@ -312,7 +312,7 @@ family_for_basename() {
     fm-tool-update-check.test.sh|\
     fm-mail.test.sh|fm-mail-check.test.sh|\
     fm-turnend-foreign-owner-arm-fix.test.sh|\
-    fm-wake-queue.test.sh|fm-watch-arm.test.sh|fm-watch-checkpoint.test.sh|fm-watch-recovery-loop.test.sh|\
+    fm-wake-outcomes.test.sh|fm-wake-queue.test.sh|fm-watch-arm.test.sh|fm-watch-checkpoint.test.sh|fm-watch-recovery-loop.test.sh|\
     fm-watch-triage.test.sh|fm-task-inbox.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh)
       printf '%s\n' watcher-wake-lock
@@ -868,6 +868,7 @@ tests/fm-wake-drain-open-decisions-cursor.test.sh 38506
 tests/fm-wake-drain-open-decisions.test.sh 6890
 tests/fm-wake-drain-outcome-backstop.test.sh 44076
 tests/fm-wake-drain-unread-status.test.sh 16169
+tests/fm-wake-outcomes.test.sh 42703
 tests/fm-wake-queue.test.sh 85252
 tests/fm-watch-arm.test.sh 68479
 tests/fm-watch-checkpoint.test.sh 6076

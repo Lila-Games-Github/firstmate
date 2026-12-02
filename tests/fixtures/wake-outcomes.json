@@ -1,0 +1,17 @@
+{
+  "source": "entirely invented WP1 acceptance scenarios",
+  "named_cases": 6,
+  "known_bad_controls": 6,
+  "repeat_count": 90,
+  "subject": "pr:example.invalid/fictional/reef:731",
+  "message": "invented reef change is eligible for evaluation",
+  "facts": {
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "holds": ["hold:invented-clearance"]
+  },
+  "changed_facts": {
+    "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "holds": ["hold:invented-clearance"]
+  },
+  "expected": {"delivered_before_wait": 1, "folded_repeats": 89}
+}

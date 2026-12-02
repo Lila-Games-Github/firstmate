@@ -569,6 +569,10 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/wake-outcomes.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/watcher-continuity.md",
       "audience": "operator-current"
     },

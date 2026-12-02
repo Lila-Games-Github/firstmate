@@ -10,6 +10,9 @@
 # retirement; docs/watcher-continuity.md owns the recovery contract.
 # FM_STATUS_PRESENTATION_LOCK_TIMEOUT sets the positive whole-second wait for
 # presentation-path locks (default 10); queue mutation locks remain blocking.
+# Actionable acknowledgements require fm-wake-outcome.sh records; see
+# docs/wake-outcomes.md. Missing outcomes retain only their own rows and write
+# .wake-ack-refused, even when stderr is discarded.
 set -u
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,6 +28,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/fm-lease-lib.sh"
 
 DRAIN_TMP=
+DRAIN_ACK_ROWS=
+ACK_OUTCOME_STATUS=0
 DRAIN_VIEW_TMP=
 DRAIN_JEV_TMP=
 DRAIN_JEV_PRESENT=
@@ -225,13 +230,16 @@ claim_main_rows_locked() {
   DRAIN_TMP=
 }
 
-consume_actor_rows_locked() { # <rows-file> <cutoff>
-  local rows=$1 cutoff=$2
+consume_actor_rows_locked() { # <rows-file> <consumed-sequences-file>
+  local rows=$1 consumed=$2
   if [ ! -e "$rows" ] && [ ! -L "$rows" ]; then
     return 0
   fi
   DRAIN_TMP=$(mktemp "$STATE/.wake-rows.consume.XXXXXX") || return 1
-  awk -v cutoff="$cutoff" '$1 ~ /^[0-9]+$/ && $1 > cutoff { print $1 }' "$rows" > "$DRAIN_TMP" || return 1
+  awk -v consumed="$consumed" '
+    BEGIN { while ((getline line < consumed) > 0) removed[line]=1 }
+    $1 ~ /^[0-9]+$/ && !($1 in removed) { print $1 }
+  ' "$rows" > "$DRAIN_TMP" || return 1
   write_rows_file_locked "$rows" "$DRAIN_TMP" || return 1
   DRAIN_TMP=
 }
@@ -685,6 +693,7 @@ print_status_presentation() {  # [<deduped-raw-rows>]
 cleanup() {
   local status=$?
   [ -z "$DRAIN_TMP" ] || rm -f -- "$DRAIN_TMP" 2>/dev/null || true
+  [ -z "$DRAIN_ACK_ROWS" ] || rm -f -- "$DRAIN_ACK_ROWS" 2>/dev/null || true
   [ -z "$DRAIN_VIEW_TMP" ] || rm -f -- "$DRAIN_VIEW_TMP" 2>/dev/null || true
   [ -z "$DRAIN_JEV_TMP" ] || rm -f -- "$DRAIN_JEV_TMP" 2>/dev/null || true
   [ -z "$DRAIN_JEV_PRESENT" ] || rm -f -- "$DRAIN_JEV_PRESENT" 2>/dev/null || true
@@ -732,6 +741,12 @@ if [ -n "$ACK_THROUGH" ]; then
     # grant remains excluded by claim_main_rows_locked.
     claim_main_rows_locked || exit 1
   fi
+  if [ "$ACTOR" = branch ]; then ACK_CLAIMS=$ELIGIBLE_ROWS_FILE; else ACK_CLAIMS=$MAIN_ROWS_FILE; fi
+  DRAIN_ACK_ROWS=$(mktemp "$STATE/.wake-ack.allowed.XXXXXX") || exit 1
+  python3 "$SCRIPT_DIR/fm-wake-outcome.py" --state "$STATE" --queue "$FM_WAKE_QUEUE" \
+    eligible --cutoff "$ACK_THROUGH" --claims "$ACK_CLAIMS" --allowed "$DRAIN_ACK_ROWS" \
+    || ACK_OUTCOME_STATUS=$?
+  case "$ACK_OUTCOME_STATUS" in 0|4) ;; *) exit "$ACK_OUTCOME_STATUS" ;; esac
   if [ "$ACTOR" = branch ]; then
     # check-kind rows (inactive-outcome receipts, secondmate stall markers)
     # are never in a branch's eligible snapshot - they are main-only by
@@ -745,8 +760,8 @@ if [ -n "$ACK_THROUGH" ]; then
       echo "wake drain: main acknowledgement has an invalid presented-row claim" >&2
       exit 1
     fi
-    ACK_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-outcome:' "$MAIN_ROWS_FILE") || exit 1
-    ACK_NOTICE_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-reconcile:' "$MAIN_ROWS_FILE") || exit 1
+    ACK_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-outcome:' "$DRAIN_ACK_ROWS") || exit 1
+    ACK_NOTICE_FINGERPRINTS=$(inactive_outcome_fingerprints "$ACK_THROUGH" 'inactive-reconcile:' "$DRAIN_ACK_ROWS") || exit 1
   fi
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   DRAIN_LOCK_HELD=false
@@ -764,16 +779,16 @@ if [ -n "$ACK_THROUGH" ]; then
     # Delete a row only when its sequence is <= cutoff AND it is named in the
     # extension's eligible snapshot; every other row - including one whose
     # sequence is below cutoff but not in the snapshot - is kept untouched.
-    awk -F '\t' -v cutoff="$ACK_THROUGH" -v seqs="$ELIGIBLE_ROWS_FILE" '
+    awk -F '\t' -v cutoff="$ACK_THROUGH" -v seqs="$DRAIN_ACK_ROWS" '
       BEGIN { while ((getline line < seqs) > 0) if (line ~ /^[0-9]+$/) keep[line] = 1 }
       NF < 5 || $2 !~ /^[0-9]+$/ || $2 > cutoff || !($2 in keep) { print }
     ' "$FM_WAKE_QUEUE" > "$DRAIN_TMP" || exit 1
   else
-    awk -F '\t' -v cutoff="$ACK_THROUGH" -v seqs="$MAIN_ROWS_FILE" '
+    awk -F '\t' -v cutoff="$ACK_THROUGH" -v seqs="$DRAIN_ACK_ROWS" '
       BEGIN { while ((getline line < seqs) > 0) owned[line]=1 }
       NF < 5 || $2 !~ /^[0-9]+$/ || $2 > cutoff || !($2 in owned) { print }
     ' "$FM_WAKE_QUEUE" > "$DRAIN_TMP" || exit 1
-    fm_wake_commit_secondmate_stall_receipts_through "$ACK_THROUGH" "$MAIN_ROWS_FILE" || {
+    fm_wake_commit_secondmate_stall_receipts_through "$ACK_THROUGH" "$DRAIN_ACK_ROWS" || {
       echo "wake drain: secondmate stall receipt could not be recorded safely" >&2
       exit 1
     }
@@ -803,10 +818,11 @@ if [ -n "$ACK_THROUGH" ]; then
   fi
   DRAIN_TMP=
   if [ "$ACTOR" = branch ]; then
-    consume_actor_rows_locked "$ELIGIBLE_ROWS_FILE" "$ACK_THROUGH" || exit 1
+    consume_actor_rows_locked "$ELIGIBLE_ROWS_FILE" "$DRAIN_ACK_ROWS" || exit 1
   else
-    consume_actor_rows_locked "$MAIN_ROWS_FILE" "$ACK_THROUGH" || exit 1
+    consume_actor_rows_locked "$MAIN_ROWS_FILE" "$DRAIN_ACK_ROWS" || exit 1
   fi
+  python3 "$SCRIPT_DIR/fm-wake-outcome.py" --state "$STATE" --queue "$FM_WAKE_QUEUE" refresh || exit 1
   fm_lock_release "$FM_WAKE_QUEUE_LOCK"
   DRAIN_LOCK_HELD=false
   if [ "$ACK_REMOVED" -eq 0 ] && [ "$PRESENTED_MAX" -gt "$ACK_THROUGH" ]; then
@@ -831,7 +847,11 @@ if [ -n "$ACK_THROUGH" ]; then
     printf 'wake drain: acknowledged wakes through %s (%s row(s) consumed), but a newer recovery episode is pending; re-run bin/fm-wake-drain.sh and use the new WAKE_ACK_REQUIRED command\n' \
       "$ACK_THROUGH" "$ACK_REMOVED" >&2
   fi
-  exit 0
+  exit "$ACK_OUTCOME_STATUS"
+fi
+
+if [ -s "$STATE/.wake-ack-refused" ] && [ ! -L "$STATE/.wake-ack-refused" ]; then
+  printf 'WAKE_ACK_REFUSED (unresolved): %s\n' "$(cat "$STATE/.wake-ack-refused")"
 fi
 
 if [ ! -s "$FM_WAKE_QUEUE" ]; then

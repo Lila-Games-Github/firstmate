@@ -2307,6 +2307,14 @@ while :; do
   # No conversation scraping; unresolved records are never silently expired.
   fm_pending_reply_tick "$STATE" || true
 
+  # A persisted next-check deadline remains meaningful if its producer has no
+  # fresh output, or the ordinary slow-check cadence has not arrived yet.
+  if fm_wake_resume_due; then
+    [ -z "$FM_WAKE_RESUMED_REASON" ] || wake "$FM_WAKE_RESUMED_REASON"
+  else
+    triage_log "tracked waiting deadlines could not be read; ordinary event delivery continues"
+  fi
+
   # A live secondmate endpoint does not prove that its own wake loop is alive.
   # Observe the foreign queue before the rest of this cycle so an aged row wakes
   # the parent without consuming or rewriting the receiving home's record.
@@ -2494,7 +2502,20 @@ EOF
             continue
           fi
         fi
-        reason="check: $c: $out"
+        check_subject=
+        check_facts=
+        # Optional one-line custom-check metadata, never interpreted as code.
+        # Legacy/malformed output still delivers through the ordinary path.
+        case "$out" in
+          *$'\t'*$'\t'*)
+            check_message=${out%%$'\t'*}
+            check_metadata=${out#*$'\t'}
+            check_subject=${check_metadata%%$'\t'*}
+            check_facts=${check_metadata#*$'\t'}
+            reason="check: $c: $check_message"
+            ;;
+          *) reason="check: $c: $out" ;;
+        esac
         if [ "$is_pr_poll" -eq 1 ] && [ "$out" = merged ]; then
           if ! fm_merge_authority_read "$STATE" "$id" \
               "$provider" "$host" "$path" "$number"; then
@@ -2526,7 +2547,12 @@ EOF
           wake "$reason"
         fi
         pr_poll_control_release || exit 1
-        fm_wake_append check "$c" "$reason" || exit 1
+        fm_wake_append check "$c" "$reason" "$check_subject" "$check_facts" || exit 1
+        if [ "$FM_WAKE_ENQUEUED" = false ]; then
+          triage_log "folded tracked waiting check for $check_subject"
+          continue
+        fi
+        reason=$FM_WAKE_ENQUEUED_PAYLOAD
         touch "$STATE/.last-check"
         wake "$reason"
       fi
@@ -2615,11 +2641,16 @@ EOF
     # shellcheck disable=SC2086  # same space-separated status-path list
     if [ "$signal_phase_only" -ne 0 ] && { afk_present || [ "$signal_actionable" -eq 0 ] \
       || { ! signal_crew_provably_working $files && ! signal_turnend_panes_churned $files; }; }; then
+      signal_enqueued=0
       while IFS=$(printf '\t') read -r sf sig f; do
         [ -n "$sf" ] || continue
         file_reason="$reason"
         case " $FM_SIGNAL_NEEDS_DECISION_FILES " in *" $f "*) file_reason="needs-decision:$files" ;; esac
         fm_wake_append signal "$(basename "$f")" "$file_reason" || exit 1
+        if [ "$FM_WAKE_ENQUEUED" = true ]; then
+          signal_enqueued=$((signal_enqueued + 1))
+          case "$FM_WAKE_ENQUEUED_PAYLOAD" in *'(waiting '*) reason=$FM_WAKE_ENQUEUED_PAYLOAD ;; esac
+        fi
       done <<EOF
 $pending
 EOF
@@ -2647,7 +2678,7 @@ EOF
       done <<EOF
 $FM_SIGNAL_SURFACE_ENDPOINTS
 EOF
-      wake "$reason"
+      if [ "$signal_enqueued" -gt 0 ]; then wake "$reason"; fi
     else
       while IFS=$(printf '\t') read -r sf sig f; do
         [ -n "$sf" ] || continue

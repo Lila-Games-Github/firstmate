@@ -1967,6 +1967,8 @@ fm_wake_clean_field() {
   LC_ALL=C tr '\t\r\n' '   '
 }
 
+# FM_WAKE_ENQUEUED tells a producer whether a tracked wait folded its append;
+# only a true value permits emitting that append's wake reason.
 fm_wake_append() {
   local status=0
   fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK"
@@ -1975,7 +1977,36 @@ fm_wake_append() {
   return "$status"
 }
 
-# fm_wake_append_locked <kind> <key> <payload>
+# Resume expired waits independently of producer/check cadence. Uses the same
+# append lock and resumption receipt as repeat producers; a crash can duplicate
+# delivery, never suppress a wake whose queue append did not finish.
+fm_wake_resume_due() {
+  local due id subject facts status=0
+  FM_WAKE_RESUMED_REASON=
+  [ -s "$STATE/wake-outcomes.jsonl" ] || return 0
+  fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" || return 1
+  due=$(python3 "$FM_WAKE_LIB_DIR/fm-wake-outcome.py" --state "$STATE" --queue "$FM_WAKE_QUEUE" due) || {
+    fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+    return 1
+  }
+  while IFS=$'\t' read -r id subject facts; do
+    [ -n "$id" ] || continue
+    if ! fm_wake_append_locked check "waiting:$id" "check: tracked wait $subject" "$subject" "$facts"; then
+      status=1
+      break
+    fi
+    if [ "$FM_WAKE_ENQUEUED" = true ]; then
+      # shellcheck disable=SC2034 # Read by fm-watch.sh after this function returns.
+      FM_WAKE_RESUMED_REASON=$FM_WAKE_ENQUEUED_PAYLOAD
+    fi
+  done <<EOF
+$due
+EOF
+  fm_lock_release "$FM_WAKE_QUEUE_LOCK"
+  return "$status"
+}
+
+# fm_wake_append_locked <kind> <key> <payload> [<subject> <facts-json>]
 # Locked core of fm_wake_append: appends the wake row under an already-held
 # FM_WAKE_QUEUE_LOCK. Callers that must commit another durable record atomically
 # with the append (holding this lock excludes the drain's acknowledgement, which
@@ -1983,7 +2014,9 @@ fm_wake_append() {
 # their own write, then release.
 fm_wake_append_locked() {
   local kind=$1 key=$2 payload=$3 clean_key clean_payload epoch seq seq_file status
-  local recovery_marker
+  local recovery_marker subject=${4:-} facts=${5:-} plan plan_rc=0 metadata record signal_rc
+  FM_WAKE_ENQUEUED=false
+  FM_WAKE_ENQUEUED_PAYLOAD=$payload
   case "$kind" in
     signal|stale|check|heartbeat) ;;
     *) printf 'fm_wake_append: invalid wake kind: %s\n' "$kind" >&2; return 2 ;;
@@ -1991,6 +2024,32 @@ fm_wake_append_locked() {
 
   clean_key=$(printf '%s' "$key" | fm_wake_clean_field)
   clean_payload=$(printf '%s' "$payload" | fm_wake_clean_field)
+  # Bind signal classification to the same observed unread span the watcher
+  # uses, before its seen cursor advances. Never trust paths in display text.
+  if [ "$kind" = signal ] && [ -z "$subject" ] && fm_wake_status_key_map "$clean_key" \
+    && [ -f "$STATE/$FM_WAKE_STATUS_KEY" ] && [ ! -L "$STATE/$FM_WAKE_STATUS_KEY" ]; then
+    _fm_wake_require_classify || return 1
+    record=$(status_span_first_actionable_record "$STATE/$FM_WAKE_STATUS_KEY" \
+      "$(fm_wake_signal_seen_size "$STATE" "$STATE/$FM_WAKE_STATUS_KEY")")
+    signal_rc=$?
+    if [ "$signal_rc" -ne 2 ]; then
+      metadata=$(python3 "$FM_WAKE_LIB_DIR/fm-wake-outcome.py" --state "$STATE" --queue "$FM_WAKE_QUEUE" \
+        signal "$clean_key" "$record") || metadata=
+      if [ -n "$metadata" ]; then subject=${metadata%%$'\t'*}; facts=${metadata#*$'\t'}; fi
+    fi
+  fi
+  if [ -n "$subject" ] || [ -n "$facts" ]; then
+    plan=$(python3 "$FM_WAKE_LIB_DIR/fm-wake-outcome.py" --state "$STATE" --queue "$FM_WAKE_QUEUE" \
+      plan "$subject" "$facts") || plan_rc=$?
+    case "$plan_rc" in
+      0)
+        facts=${plan%%$'\t'*}
+        clean_payload="${clean_payload}${plan#*$'\t'}"
+        ;;
+      3) return 0 ;; # An unchanged tracked wait owns this repeat.
+      *) subject=; facts= ;; # Invalid metadata/journal must never hide delivery.
+    esac
+  fi
   epoch=$(date +%s)
   seq_file="$STATE/.wake-queue.seq"
   recovery_marker="$STATE/.watcher-down"
@@ -2006,7 +2065,20 @@ fm_wake_append_locked() {
     printf '%s\n' "$seq" > "$seq_file" || status=$?
   fi
   if [ "$status" -eq 0 ]; then
-    printf '%s\t%s\t%s\t%s\t%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
+    if [ -n "$subject" ]; then
+      printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" \
+        "$subject" "$facts" >> "$FM_WAKE_QUEUE" || status=$?
+    else
+      printf '%s\t%s\t%s\t%s\t%s\n' "$epoch" "$seq" "$kind" "$clean_key" "$clean_payload" >> "$FM_WAKE_QUEUE" || status=$?
+    fi
+    if [ "$status" -eq 0 ]; then
+      FM_WAKE_ENQUEUED=true
+      FM_WAKE_ENQUEUED_PAYLOAD=$clean_payload
+      if [ -n "$subject" ]; then
+        python3 "$FM_WAKE_LIB_DIR/fm-wake-outcome.py" --state "$STATE" --queue "$FM_WAKE_QUEUE" \
+          notified "$subject" "$facts" || true
+      fi
+    fi
   fi
   return "$status"
 }
@@ -2131,6 +2203,8 @@ fm_wake_print_deduped() {
   awk -F '\t' '
     NF >= 5 {
       dedupe = $3 SUBSEP $4
+      if ($3 == "check") dedupe = dedupe SUBSEP $2
+      else if (NF >= 7) dedupe = dedupe SUBSEP $6 SUBSEP $7
       if ($3 == "heartbeat") {
         dedupe = "heartbeat"
       }

@@ -16,6 +16,7 @@ FLEET_TIMEOUT=${FM_STOCK_BASH_FLEET_TIMEOUT:-120}
 BEARINGS_TIMEOUT=${FM_STOCK_BASH_BEARINGS_TIMEOUT:-420}
 BEARINGS_OVERSIZED_TIMEOUT=${FM_STOCK_BASH_BEARINGS_OVERSIZED_TIMEOUT:-180}
 PUBLIC_FOLLOWUP_TIMEOUT=${FM_STOCK_BASH_PUBLIC_FOLLOWUP_TIMEOUT:-60}
+WAKE_OUTCOMES_TIMEOUT=${FM_STOCK_BASH_WAKE_OUTCOMES_TIMEOUT:-180}
 WATCH_CHURN_TIMEOUT=${FM_STOCK_BASH_WATCH_CHURN_TIMEOUT:-60}
 LEARNING_TIMEOUT=${FM_STOCK_BASH_LEARNING_TIMEOUT:-30}
 RULE_REMINDER_TIMEOUT=${FM_STOCK_BASH_RULE_REMINDER_TIMEOUT:-30}
@@ -34,7 +35,7 @@ REQUEST_INTAKE_TIMEOUT=${FM_STOCK_BASH_REQUEST_INTAKE_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority]" >&2
+    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority]" >&2
     exit 2
   fi
   selected=$2
@@ -53,6 +54,7 @@ validate_timeout FM_STOCK_BASH_FLEET_TIMEOUT "$FLEET_TIMEOUT"
 validate_timeout FM_STOCK_BASH_BEARINGS_TIMEOUT "$BEARINGS_TIMEOUT"
 validate_timeout FM_STOCK_BASH_BEARINGS_OVERSIZED_TIMEOUT "$BEARINGS_OVERSIZED_TIMEOUT"
 validate_timeout FM_STOCK_BASH_PUBLIC_FOLLOWUP_TIMEOUT "$PUBLIC_FOLLOWUP_TIMEOUT"
+validate_timeout FM_STOCK_BASH_WAKE_OUTCOMES_TIMEOUT "$WAKE_OUTCOMES_TIMEOUT"
 validate_timeout FM_STOCK_BASH_WATCH_CHURN_TIMEOUT "$WATCH_CHURN_TIMEOUT"
 validate_timeout FM_STOCK_BASH_LEARNING_TIMEOUT "$LEARNING_TIMEOUT"
 validate_timeout FM_STOCK_BASH_RULE_REMINDER_TIMEOUT "$RULE_REMINDER_TIMEOUT"
@@ -131,6 +133,8 @@ run_consumer parse "shell parse sweep" "$PARSE_TIMEOUT" 0 "$STOCK_BASH" -c '
   done < "$shell_inventory"
   [ "$parse_fail" -eq 0 ]
 ' _ "$ROOT" "$STOCK_BASH" "$shell_inventory"
+run_consumer wake-outcomes "wake outcome acknowledgement and custom checks" "$WAKE_OUTCOMES_TIMEOUT" 10 \
+  "$STOCK_BASH" "$ROOT/tests/fm-wake-outcomes.test.sh"
 run_consumer fleet "fleet snapshot and view" "$FLEET_TIMEOUT" 18 \
   "$STOCK_BASH" "$ROOT/tests/fm-fleet-snapshot-view.test.sh"
 # Keep the oversized parsed-backlog route separate from the 59-case suite.

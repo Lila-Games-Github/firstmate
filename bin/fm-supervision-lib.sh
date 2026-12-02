@@ -36,10 +36,12 @@ fm_sup_stat_mtime() {
 #                         no longer validates needs the watcher precisely so the
 #                         sweep can report the rejection instead of going quiet.
 #   FM_SUP_STAGES         count of unfinished or unreadable enrolled fix journals
+#   FM_SUP_WAITS          count of tracked waiting outcomes (1 when unreadable)
 #   FM_SUP_NEEDED         true/false - in-flight work, an X-mode relay poll, a
 #                         registered event source (a source is a wait on an
 #                         external process, not a task, so it has no metadata),
-#                         a registered custom check, or an unfinished fix stage
+#                         a registered custom check, an unfinished fix stage,
+#                         or a tracked waiting outcome
 #   FM_SUP_WATCHER_FRESH  true/false - a watcher beacon within the grace window
 #   FM_SUP_BEACON_DESC    human-readable beacon age, for banners ("never" if absent)
 #   FM_SUP_QUEUE_PENDING  true/false - state/.wake-queue has unread records
@@ -47,8 +49,9 @@ fm_sup_stat_mtime() {
 # Always returns 0; callers read the vars, or use fm_supervision_unhealthy below.
 fm_supervision_status() {
   local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} meta source check id beat m age stage rows
-  local stage_helper
+  local stage_helper outcome_helper
   stage_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-fix-stage.py"
+  outcome_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-wake-outcome.py"
   FM_SUP_IN_FLIGHT=0
   FM_SUP_NEEDED=false
   FM_SUP_WATCHER_FRESH=false
@@ -87,11 +90,17 @@ fm_supervision_status() {
     fi
     break
   done
+  FM_SUP_WAITS=0
+  if [ -s "$state/wake-outcomes.jsonl" ] || [ -L "$state/wake-outcomes.jsonl" ]; then
+    FM_SUP_WAITS=$(python3 "$outcome_helper" --state "$state" --queue "$state/.wake-queue" waiting 2>/dev/null) \
+      || FM_SUP_WAITS=1
+  fi
   if [ "$FM_SUP_IN_FLIGHT" -gt 0 ] \
     || [ -f "$state/x-watch.check.sh" ] \
     || [ "$FM_SUP_SOURCES" -gt 0 ] \
     || [ "$FM_SUP_CHECKS" -gt 0 ] \
-    || [ "$FM_SUP_STAGES" -gt 0 ]; then
+    || [ "$FM_SUP_STAGES" -gt 0 ] \
+    || [ "$FM_SUP_WAITS" -gt 0 ]; then
     FM_SUP_NEEDED=true
   fi
 

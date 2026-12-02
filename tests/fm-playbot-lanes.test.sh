@@ -4,6 +4,8 @@ set -u
 
 # shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
+# shellcheck source=tests/wake-outcome-helpers.sh
+. "$(dirname "${BASH_SOURCE[0]}")/wake-outcome-helpers.sh"
 
 # This suite is entirely Node-driven, so a missing runtime used to make it
 # print one ok line and exit 0 - a green run that proved nothing. Resolve a real
@@ -4227,6 +4229,7 @@ ack_watch_cycle() {
   generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$err")
   rm -f "$err"
   [ -n "$sequence" ] && [ -n "$generation" ] || return 1
+  dispose_claimed_wakes "$FM_HOME_FIXTURE/state" main || fail "fixture outcome recording failed"
   FM_HOME="$FM_HOME_FIXTURE" "$ROOT/bin/fm-wake-drain.sh" --ack-through "$sequence" \
     --recovery-generation "$generation" >/dev/null
 }
