@@ -1,0 +1,43 @@
+{
+  "request_id": "release-otter",
+  "source": "Invented WP2 regression request: two actions; shared prerequisite release-ready",
+  "owner_words": "Once the Otter changes are merged, prepare a desktop build, then tell the lab operator to refresh the device pool.",
+  "actions": [
+    {
+      "id": "otter-build",
+      "title": "Prepare the desktop build",
+      "repo": "imaginary-desktop",
+      "words": "prepare a desktop build",
+      "start_condition": "The Otter changes have merged",
+      "dependencies": [
+        {
+          "id": "release-ready",
+          "provenance": "stated",
+          "kind": "condition",
+          "evidence": "Once the Otter changes are merged"
+        }
+      ]
+    },
+    {
+      "id": "otter-lab",
+      "title": "Tell the lab operator to refresh the device pool",
+      "repo": "imaginary-lab",
+      "words": "tell the lab operator to refresh the device pool",
+      "start_condition": "The Otter changes have merged",
+      "dependencies": [
+        {
+          "id": "release-ready",
+          "provenance": "stated",
+          "kind": "condition",
+          "evidence": "Once the Otter changes are merged"
+        },
+        {
+          "id": "otter-build",
+          "provenance": "assumed",
+          "kind": "sequence",
+          "evidence": "then orders attempts"
+        }
+      ]
+    }
+  ]
+}

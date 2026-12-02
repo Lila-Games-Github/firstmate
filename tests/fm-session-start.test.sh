@@ -2431,6 +2431,52 @@ EOF
   pass "--reemit re-verifies lock ownership and keeps repair ownership with whoever holds it"
 }
 
+# Reload the real authority CLI's persisted records through the real compaction
+# entrypoint. The detector fixture supplies identity only, never authority data.
+test_owner_authority_reloads_on_compaction() {
+  local rec root home fakebin out
+  rec=$(new_world owner-authority)
+  IFS='|' read -r root home fakebin <<EOF
+$rec
+EOF
+  make_fake_toolchain "$fakebin"
+  make_fake_ps_harness "$fakebin" pi
+  python3 - "$home" "$ROOT/bin/fm-owner-authority.py" <<'PYTHON'
+import json, subprocess, sys
+from pathlib import Path
+home=Path(sys.argv[1])
+source=home/'original.jsonl'
+words='Keep the Cedar release lane waiting for my inspection.'
+source.write_text(json.dumps({'type':'user','origin':{'kind':'human'},
+    'timestamp':'2020-01-01T09:00:00Z','message':{'content':words}})+'\n')
+proposal=home/'proposal.json'
+proposal.write_text(json.dumps({'id':'release-inspection','quote':words,
+    'source':{'transcript':str(source),'line':1,'kind':'chat'},
+    'scope':{'project':['cedar'],'people':['*'],'prs':['*'],'branches':['release']},
+    'action':'merge-pr','owner':'firstmate','effect':'withhold','condition':'owner inspection',
+    'end':{'kind':'standing'}}))
+subprocess.run([sys.argv[2],'--data',str(home/'data'),'record','--input',str(proposal)],check=True,
+               stdout=subprocess.DEVNULL)
+PYTHON
+  out=$(run_named_harness_session_start pi "$home" "$root" "$fakebin:$BASE_PATH" --reemit --source compact)
+  assert_contains "$out" 'original owner words outrank compaction summaries' 'compaction omitted authority precedence'
+  assert_contains "$out" 'release-inspection' 'compaction omitted the persisted authority id'
+  assert_contains "$out" 'Keep the Cedar release lane waiting for my inspection.' 'compaction omitted original words'
+  assert_contains "$out" 'original.jsonl' 'compaction omitted source reference'
+  # Known-bad source cannot quietly fall back to a summary or an empty store.
+  python3 - "$home/data/owner-authority.json" <<'PYTHON'
+import json,sys
+from pathlib import Path
+path=Path(sys.argv[1]); store=json.loads(path.read_text())
+store['records'][0]['source']['kind']='summary'
+path.write_text(json.dumps(store))
+PYTHON
+  out=$(run_named_harness_session_start pi "$home" "$root" "$fakebin:$BASE_PATH" --reemit --source compact)
+  assert_contains "$out" 'OWNER AUTHORITY INVALID' 'invalid original evidence disappeared at compaction'
+  assert_contains "$out" 'source must be an original human chat' 'invalid source reason missing'
+  pass "owner authority re-reads original records on compaction and surfaces invalid evidence"
+}
+
 # --- fleet-state digest: no in-flight tasks ----------------------------------
 
 test_fleet_digest_empty_fleet() {
@@ -2844,10 +2890,16 @@ EOF
   pass "session start rejects Pi loaded markers from previous sessions"
 }
 
+if [ "${FM_SESSION_START_TEST_ONLY:-}" = owner-authority ]; then
+  test_owner_authority_reloads_on_compaction
+  exit 0
+fi
 if [ "${FM_SESSION_START_TEST_ONLY:-}" = correction-reminder ]; then
   test_context_digest_absent_empty_present
   exit 0
 fi
+
+test_owner_authority_reloads_on_compaction
 
 test_context_digest_absent_empty_present
 test_context_digest_prints_present_captain_questions

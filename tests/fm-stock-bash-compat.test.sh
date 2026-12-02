@@ -43,7 +43,14 @@ case "${0##*/}" in
   fm-watch-triage.test.sh) key=watch-churn; count=1 ;;
   fm-learning-candidate.test.sh) key=learning; count=1 ;;
   fm-rule-guard.test.sh) key=rule-reminder; count=1 ;;
-  fm-session-start.test.sh) key=startup-rule-reminder; count=1 ;;
+  fm-session-start.test.sh)
+    case "${FM_SESSION_START_TEST_ONLY:-}" in
+      owner-authority) key=owner-authority ;;
+      correction-reminder) key=startup-rule-reminder ;;
+      *) exit 2 ;;
+    esac
+    count=1
+    ;;
   fm-landing-queue.test.sh)
     if [ "${FM_LANDING_QUEUE_TEST_ONLY:-}" = spec ]; then
       key=landing-spec; count=20
@@ -61,6 +68,7 @@ case "${0##*/}" in
   fm-farm-results.test.sh) key=farm-results; count=9 ;;
   fm-pr-wait.test.sh) key=pr-wait; count=1 ;;
   fm-fix-stage.test.sh) key=fix-stage; count=10 ;;
+  fm-request-intake.test.sh) key=request-intake; count=6 ;;
   fm-fresh-reader.test.sh) key=fresh-reader; count=1 ;;
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
@@ -106,6 +114,7 @@ SH
     fm-farm-results.test.sh \
     fm-pr-wait.test.sh \
     fm-fix-stage.test.sh \
+    fm-request-intake.test.sh \
     fm-fresh-reader.test.sh \
     fm-remote-landing.test.sh \
     fm-task-delivery.test.sh \
@@ -171,7 +180,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 26 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 28 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -225,6 +234,7 @@ lane-send|lane test-service completion delivery
 farm-results|fallback farm-result delivery and submit worker binding
 pr-wait|PR wait deadline and one-rerun observer
 fresh-reader|fresh-reader pre-send model contract
+owner-authority|authority CLI through session-start compaction
 EOF
   pass "stock Bash compatibility: every hung consumer is named, streamed, and independently bounded"
 }
