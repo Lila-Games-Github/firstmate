@@ -67,6 +67,10 @@ grep -Eq '^correction reminders: checked=8 invalid=2 matched=[0-9]+ shown=[0-9]+
 rm -f "$TMP/state/.correction-reminders.json"
 out=$("$ROOT/bin/fm-rule-guard.sh" --command 'gh pr merge 42')
 test "$out" = $'Correction for merge: Confirm the merged state.\nCorrection for merge: Read every green check.'
+test "$("$ROOT/bin/fm-rule-guard.sh" --startup-stats)" = \
+  'correction reminders: checked=8 invalid=2 matched=3 shown=2 since last start'
+test "$("$ROOT/bin/fm-rule-guard.sh" --startup-stats)" = \
+  'correction reminders: checked=8 invalid=2 matched=3 shown=2 since last start'
 test "$("$ROOT/bin/fm-rule-guard.sh" --startup-stats --advance-start)" = \
   'correction reminders: checked=8 invalid=2 matched=3 shown=2 since last start'
 test "$("$ROOT/bin/fm-rule-guard.sh" --startup-stats --advance-start)" = \
