@@ -20,8 +20,16 @@
 # and secondmate-home ownership aligned with the work that discovered the call.
 #
 # Usage:
-#   fm-captain-hold.sh hold <task-id> --reason <reason> \
+#   fm-captain-hold.sh hold <task-id> --owner self|owner --reason <reason> \
 #     [--title <title>] [--repo <repo>] [--origin <origin-id>] [--until YYYY-MM-DD]
+#     [--scope <waiting-work>] [--next-check <UNIX_EPOCH|UTC_TIMESTAMP>]
+#     [--gate <concrete-failing-gate> --gate-evidence <observation>]
+#     [--cost-per-hour <cost-or-explicit-unknown>] [--quiet-until <UTC_TIMESTAMP>]
+#     [--authority-id <WP3-id> --authority-query <query.json>]
+#   fm-captain-hold.sh review <task-id> --gate-state failing|cleared|unknown \
+#     --evidence <observation> [--next-check <UNIX_EPOCH|UTC_TIMESTAMP>]
+#   fm-captain-hold.sh scan
+#   fm-captain-hold.sh pending
 #   fm-captain-hold.sh answer <task-id> --decision-file <path> [--release]
 #   fm-captain-hold.sh answers [<legacy-origin> | --any-origin] --source <provenance>   (keyed answers on stdin)
 #   fm-captain-hold.sh reconcile-requests --source-id <source-id> --source <provenance>   (task ids on stdin)
@@ -43,9 +51,27 @@
 # question gates over minting a new row. The command records a UTC `Captain
 # hold set:` timestamp in the task body: repeating an active hold preserves the
 # existing timestamp, while re-holding released work starts a new lifecycle.
-# A task already closed is refused rather than reopened. `--until` records the
-# captain's own deferral date through `tasks-axi hold --until`, so a "revisit
-# later" answer is stored as a date instead of a live card.
+# A task already closed is refused rather than reopened. Every new hold needs
+# an explicit owner. Self holds use tasks-axi's external kind, require gate
+# evidence and a future next-check, and may only be renewed by `review` with a
+# fresh failing-gate observation. Cleared/unknown gates, or an overdue gate
+# without renewed evidence, lapse the self hold, never authorize any action.
+# Owner holds use the captain kind. Their next-check defaults to one hour;
+# --until and --quiet-until defer reminders, NEVER deactivate the dispatch hold.
+# The versioned Hold policy JSON line in the task body owns scope, owner, gate,
+# next-check and quiet window; captain-questions.md is a managed projection.
+# Self lapse persists a lapsing record before unhold; scan retries its unhold
+# and durable wake before marking it lapsed, including after partial failure.
+# --origin also identifies approvals encountered in directly driven workers.
+# An attributed WP3 hold must supply both --authority-id and --authority-query;
+# hold-evidence validates the effective source before any mutation.
+# `scan` reads active tasks, re-asks due owner questions hourly outside their
+# quiet window, and lapses unrenewed self holds. It publishes actionable WP1
+# check rows with stable hold subjects and current policy facts. `pending` is
+# the read-only count used to keep supervision alive without a worker endpoint.
+# The watcher calls scan at most once per FM_HOLD_SCAN_SECS (default 60).
+# It never runs work, clears owner holds, or interprets prose as an approval.
+# FM_CAPTAIN_HOLD_NOW selects a deterministic UTC clock for synthetic tests.
 #
 # `answer` records the captain's exact words and resolves the call in the same
 # act. It requires a non-empty captain decision file of at most 8192 bytes and
@@ -96,8 +122,10 @@
 # records a durable request under `state/reconcile-requests/`.
 #
 # `reconcile` is the verify-then-decide half. Both outcomes require the pending
-# request created by the captain's board selection. `close` is the moot outcome:
-# it requires the evidence that made the call moot, writes a `reconciled` resolution record
+# request created by the captain's board selection. `close` is the legacy moot outcome
+# for imported untyped rows; explicit owner policies refuse it and require an
+# owner answer instead. `note` records their re-check without release. `close`
+# requires the evidence that made the call moot, writes a `reconciled` resolution record
 # under a `Reconciliation evidence:` label so it can never read as the
 # captain's words, and closes the task. `note` is the still-active outcome: it
 # appends one dated `Captain hold reconciled:` note and leaves the hold in
@@ -224,6 +252,10 @@ DATA="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
 PARENT_HOLD_PUBLISHED=0
 publish_parent_hold() {  # <task-id> <occurrence> <verb> <note>
   local id=$1 occurrence=$2 verb=$3 note=$4 rc=0
+  if [ "$verb" = resolved ] && [ -f "$DATA/captain-questions.md" ]; then
+    printf '' | python3 "$SCRIPT_DIR/fm-hold-policy.py" remove "$DATA/captain-questions.md" "$id" \
+      || fail "could not retire the question projection for $id"
+  fi
   PARENT_HOLD_PUBLISHED=0
   fm_parent_channel_report "$FM_HOME" "$STATE" \
     "$verb [key=captain-hold-$id-$occurrence]: captain hold $id: $(fm_parent_channel_clean_note "$note")" || rc=$?
@@ -786,6 +818,156 @@ write_hold_set_stamp() {  # <task-id> <shown-body> <timestamp> <preserve-existin
   rm -f -- "$tmp"
 }
 
+write_policy_body() {  # <task-id> <decoded-body>
+  local tmp
+  tmp=$(umask 077; mktemp "${TMPDIR:-/tmp}/fm-hold-policy.XXXXXX") || fail "cannot stage hold policy"
+  printf '%s\n' "$2" > "$tmp" || { rm -f "$tmp"; fail "cannot write hold policy"; }
+  if ! tasks_axi update "$1" --body-file "$tmp" >/dev/null; then
+    rm -f "$tmp"
+    fail "could not persist hold policy for $1"
+  fi
+  rm -f "$tmp"
+}
+
+policy_field() {  # <decoded-body> <field>
+  printf '%s' "$1" | python3 "$SCRIPT_DIR/fm-hold-policy.py" field "$2"
+}
+
+policy_project() {  # <id> <decoded-body>
+  printf '%s' "$2" | python3 "$SCRIPT_DIR/fm-hold-policy.py" project "$DATA/captain-questions.md" "$1" \
+    || fail "could not project owner question $1"
+}
+
+policy_wake() {  # <id> <decoded-body> <reason>
+  local facts
+  facts=$(printf '%s\n' "$2" | sed -n 's/^Hold policy: //p')
+  fm_wake_append check "hold-$1" "check: hold $1 $3; re-evaluate standing authority before any action" \
+    "hold:$1" "$facts" || fail "could not queue hold review for $1"
+  printf 'check: hold %s %s\n' "$1" "$3"
+}
+
+finish_self_lapse() {  # <id> <decoded-body>; caller holds task control
+  local id=$1 body=$2 updated
+  task_show_or_fail "$id" "self hold $id disappeared during lapse"
+  if [ "$(show_field_value "$show" held)" = yes ]; then
+    [ "$(show_field_value "$show" hold_kind)" = external ] || fail "self lapse cannot clear an owner hold"
+    tasks_axi unhold "$id" >/dev/null || fail "could not lapse self hold $id"
+  fi
+  policy_wake "$id" "$body" "self gate cleared or unknown; self hold lapsed, no permission granted"
+  updated=$(printf '%s' "$body" | python3 "$SCRIPT_DIR/fm-hold-policy.py" finish-lapse) \
+    || fail "could not finish self lapse $id"
+  write_policy_body "$id" "$updated"
+}
+
+command_review() {
+  local id=${1:-} gate_state='' evidence='' next_check='' now show body updated
+  [ "$#" -ge 1 ] || fail "review needs a task id"
+  shift
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --gate-state) shift; gate_state=${1:-} ;;
+      --evidence) shift; evidence=${1:-} ;;
+      --next-check) shift; next_check=${1:-} ;;
+      *) fail "unknown gate review option: $1" ;;
+    esac
+    shift
+  done
+  validate_slug task-id "$id"
+  if [ "$CAPTAIN_CONTROL_LOCK_HELD" != 1 ]; then acquire_task_control_lock "$id"; fi
+  task_show_or_fail "$id" "no task $id"
+  body=$(show_field_value "$show" body)
+  [ "$(show_field_value "$show" hold_kind)" = external ] || fail "only active self holds may be reviewed"
+  now=${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
+  updated=$(printf '%s' "$body" | python3 "$SCRIPT_DIR/fm-hold-policy.py" review \
+    --gate-state "$gate_state" --evidence "$evidence" --next-check "$next_check" --now "$now") \
+    || fail "gate review refused"
+  write_policy_body "$id" "$updated"
+  if [ "$gate_state" != failing ]; then
+    finish_self_lapse "$id" "$updated"
+  fi
+}
+
+timed_hold_inventory_present() {
+  local data root backend file
+  [ -d "$DATA" ] || return 1
+  data=$(fm_backlog_data_absolute "$DATA") || fail "cannot resolve timed hold data"
+  root=$(fm_backlog_root "$data") || fail "$FM_BACKLOG_TRANSITION_ERROR"
+  backend=$(fm_tasks_axi_backend "$root") || fail "cannot read timed hold backend"
+  if [ "$backend" = markdown ]; then
+    file=$(fm_backlog_file "$data") || fail "$FM_BACKLOG_TRANSITION_ERROR"
+    [ -e "$file" ] || return 1
+    [ -r "$file" ] && [ -f "$file" ] || fail "cannot read timed hold backlog $file"
+    grep -q 'Hold policy: ' "$file" || return 1
+  fi
+}
+
+command_scan() {
+  local ids id show body owner status deadline quiet now updated
+  # Most homes have no timed holds. Avoid adding backlog reads to their poll.
+  timed_hold_inventory_present || return 0
+  now=$(python3 -c 'import sys,time; from datetime import datetime,timezone; print(int(datetime.strptime(sys.argv[1], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()) if sys.argv[1] else int(time.time()))' "${FM_CAPTAIN_HOLD_NOW:-}")
+  ids=$(open_task_ids) || fail "could not enumerate timed holds"
+  for id in $ids; do
+    validate_slug task-id "$id"
+    acquire_task_control_lock "$id"
+    task_show_or_fail "$id" "timed hold task $id disappeared"
+    body=$(show_field_value "$show" body)
+    owner=$(policy_field "$body" owner) || fail "invalid hold policy on $id"
+    status=$(policy_field "$body" status) || fail "invalid hold policy on $id"
+    if [ "$owner" = self ] && [ "$status" = lapsing ]; then
+      finish_self_lapse "$id" "$body"
+      release_task_control_lock
+      continue
+    fi
+    if [ -z "$owner" ] || [ "$status" != active ]; then
+      release_task_control_lock
+      continue
+    fi
+    # Answered/released task policies remain as history, not live clocks.
+    if [ "$(show_field_value "$show" held)" != yes ]; then
+      release_task_control_lock
+      continue
+    fi
+    deadline=$(policy_field "$body" next_check)
+    quiet=$(policy_field "$body" quiet_until)
+    if [ "$owner" = owner ]; then policy_project "$id" "$body"; fi
+    if [ "$now" -lt "$deadline" ] || [ "$now" -lt "$quiet" ]; then
+      release_task_control_lock
+      continue
+    fi
+    if [ "$owner" = self ]; then
+      command_review "$id" --gate-state unknown --evidence "next-check passed without renewed failing gate evidence"
+      release_task_control_lock
+    else
+      # Persist the next clock only AFTER durable delivery, so a failed queue
+      # write cannot lose the pending ask. No action or unhold path exists here.
+      policy_wake "$id" "$body" "owner decision due; ask standalone from captain-questions.md"
+      updated=$(printf '%s' "$body" | python3 "$SCRIPT_DIR/fm-hold-policy.py" remind --now "$now") \
+        || fail "could not advance owner reminder"
+      write_policy_body "$id" "$updated"
+      policy_project "$id" "$updated"
+      release_task_control_lock
+    fi
+  done
+}
+
+command_pending() {
+  local ids id show body status count=0
+  if ! timed_hold_inventory_present; then
+    printf '0\n'; return 0
+  fi
+  ids=$(open_task_ids) || fail "cannot read timed hold inventory"
+  for id in $ids; do
+    task_show_or_fail "$id" "timed hold $id disappeared"
+    body=$(show_field_value "$show" body)
+    status=$(policy_field "$body" status) || fail "invalid hold policy on $id"
+    if [ "$status" = lapsing ] || { [ "$status" = active ] && [ "$(show_field_value "$show" held)" = yes ]; }; then
+      count=$((count + 1))
+    fi
+  done
+  printf '%s\n' "$count"
+}
+
 # Resolve one entry and verify the row it names is durably captain-held. A
 # resolution failure that is not the read bound keeps resolve_entry's own
 # status - its stderr already named the entry; 124 means the backend never
@@ -807,6 +989,7 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how>"
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
   local existing_hold_kind='' existing_held='' preserve_hold_set=0
+  local owner='' scope='' gate='' gate_evidence='' next_check='' quiet_until='' cost='' policy_body authority_id='' authority_query='' authority_ref='' task_kind=captain
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -816,11 +999,25 @@ command_hold() {
       --repo) shift; repo=${1:-} ;;
       --origin) shift; origin=${1:-} ;;
       --until) shift; until=${1:-} ;;
+      --owner) shift; owner=${1:-} ;;
+      --scope) shift; scope=${1:-} ;;
+      --gate) shift; gate=${1:-} ;;
+      --gate-evidence) shift; gate_evidence=${1:-} ;;
+      --next-check) shift; next_check=${1:-} ;;
+      --quiet-until) shift; quiet_until=${1:-} ;;
+      --cost-per-hour) shift; cost=${1:-} ;;
+      --authority-id) shift; authority_id=${1:-} ;;
+      --authority-query) shift; authority_query=${1:-} ;;
       *) usage >&2; exit 2 ;;
     esac
     shift
   done
   validate_slug task-id "$id"
+  case "$owner" in self|owner) : ;; *) fail "--owner self|owner is required" ;; esac
+  [ -z "$scope" ] || validate_one_line scope "$scope"
+  [ -z "$cost" ] || validate_one_line cost-per-hour "$cost"
+  [ -z "$gate" ] || validate_one_line gate "$gate"
+  [ -z "$gate_evidence" ] || validate_one_line gate-evidence "$gate_evidence"
   validate_one_line reason "$reason"
   case "$reason" in *'('*|*')'*) fail "reason must not contain parentheses (tasks-axi hold contract)" ;; esac
   if [ -n "$origin" ]; then
@@ -831,12 +1028,27 @@ command_hold() {
       [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]) : ;;
       *) fail "--until must be a YYYY-MM-DD date: $until" ;;
     esac
+    [ "$owner" = owner ] || fail "self holds use --next-check, not --until"
+    [ -z "$quiet_until" ] || fail "use only one quiet window"
+    quiet_until="${until}T00:00:00Z"
   fi
   hold_set=${FM_CAPTAIN_HOLD_NOW:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}
   case "$hold_set" in
     [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z) : ;;
     *) fail "FM_CAPTAIN_HOLD_NOW must be a UTC YYYY-MM-DDTHH:MM:SSZ timestamp" ;;
   esac
+  # Validate the complete proposed policy before creating a backlog row.
+  policy_body=$(printf '' | python3 "$SCRIPT_DIR/fm-hold-policy.py" create \
+    --owner "$owner" --scope "${scope:-$id}" --gate "$gate" --gate-evidence "$gate_evidence" \
+    --next-check "$next_check" --quiet-until "$quiet_until" --cost-per-hour "$cost" \
+    --question "$reason" --origin "$origin" --now "$hold_set") || fail "invalid hold policy"
+  if [ -n "$authority_id$authority_query" ]; then
+    [ -n "$authority_id" ] && [ -n "$authority_query" ] || fail "both WP3 authority fields are required"
+    python3 "$SCRIPT_DIR/fm-owner-authority.py" --data "$DATA" hold-evidence \
+      --id "$authority_id" --query "$authority_query" --at "$hold_set" >/dev/null \
+      || fail "owner authority does not cover this hold"
+    authority_ref="$DATA/owner-authority.json#$authority_id"
+  fi
   acquire_task_control_lock "$id"
   require_tasks_axi
   if task_show "$id"; then
@@ -846,9 +1058,13 @@ command_hold() {
       || fail "task $id is already closed; a new captain call needs its own task"
     existing_hold_kind=$(show_field_value "$show" hold_kind)
     existing_held=$(show_field_value "$show" held)
-    if [ "$existing_hold_kind" = captain ] && [ "$existing_held" = yes ]; then
+    if [ "$existing_held" = yes ]; then
       preserve_hold_set=1
     fi
+    if [ "$existing_held" = yes ] && [ "$existing_hold_kind" = captain ] && [ "$owner" = self ]; then
+      fail "an owner hold cannot be converted to self"
+    fi
+    body=$(show_field_value "$show" body)
     if [ -n "$title" ]; then
       existing_title=$(show_field_value "$show" title)
       [ "$existing_title" = "$title" ] || fail "existing task $id has a different title"
@@ -863,15 +1079,26 @@ command_hold() {
     fi
     [ -n "$repo" ] || repo=firstmate
     validate_one_line repo "$repo"
+    [ "$owner" = owner ] || task_kind=ship
     [ -z "$origin" ] || body=$(printf 'Origin: %s' "$origin")
     if [ -n "$body" ]; then
-      tasks_axi add "$id" "$title" --kind captain --repo "$repo" --body "$body" >/dev/null \
+      tasks_axi add "$id" "$title" --kind "$task_kind" --repo "$repo" --body "$body" >/dev/null \
         || fail "could not create task $id"
     else
-      tasks_axi add "$id" "$title" --kind captain --repo "$repo" >/dev/null \
+      tasks_axi add "$id" "$title" --kind "$task_kind" --repo "$repo" >/dev/null \
         || fail "could not create task $id"
     fi
   fi
+  if [ "$preserve_hold_set" = 0 ]; then
+    body=$(printf '%s\n' "$body" | sed '/^Hold policy: /d')
+  fi
+  if [ -z "$scope" ]; then scope=$(policy_field "$body" scope); fi
+  [ -n "$scope" ] || scope=$id
+  policy_body=$(printf '%s' "$body" | python3 "$SCRIPT_DIR/fm-hold-policy.py" create \
+    --owner "$owner" --scope "$scope" --gate "$gate" --gate-evidence "$gate_evidence" \
+    --next-check "$next_check" --quiet-until "$quiet_until" --cost-per-hour "$cost" \
+    --question "$reason" --origin "$origin" --now "$hold_set" --authority-ref "$authority_ref") || fail "invalid existing hold policy"
+  write_policy_body "$id" "$policy_body"
   # Publish the timestamp before the captain-hold annotation. A concurrent
   # snapshot may see the harmless stamp by itself, but can never see a newly
   # held task without the timestamp that defines this hold lifecycle's age.
@@ -880,21 +1107,28 @@ command_hold() {
   task_show_or_fail "$id" "task $id disappeared while recording its hold-set stamp"
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id did not retain its hold-set stamp"
-  if [ -n "$until" ]; then
-    tasks_axi hold "$id" --reason "$reason" --kind captain --until "$until" >/dev/null \
-      || fail "could not hold task $id for the captain"
-  else
-    tasks_axi hold "$id" --reason "$reason" --kind captain >/dev/null \
-      || fail "could not hold task $id for the captain"
-  fi
+  hold_kind=captain
+  [ "$owner" = owner ] || hold_kind=external
+  tasks_axi hold "$id" --reason "$reason" --kind "$hold_kind" >/dev/null \
+    || fail "could not hold task $id"
   task_show "$id" || fail "task $id disappeared while holding it"
   show=$TASK_SHOW_OUTPUT
   hold_kind=$(show_field_value "$show" hold_kind)
-  [ "$hold_kind" = captain ] || fail "task $id did not retain its captain hold"
+  if [ "$owner" = owner ]; then
+    [ "$hold_kind" = captain ] || fail "task $id did not retain its captain hold"
+  else
+    [ "$hold_kind" = external ] || fail "task $id did not retain its self hold"
+  fi
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
-  publish_parent_hold "$id" "$occurrence" needs-decision "$reason"
+  if [ "$owner" = owner ]; then
+    publish_parent_hold "$id" "$occurrence" needs-decision "$reason"
+    policy_project "$id" "$(show_field_value "$show" body)"
+    if [ "$preserve_hold_set" = 0 ]; then
+      printf '%s' "$(show_field_value "$show" body)" | python3 "$SCRIPT_DIR/fm-hold-policy.py" question "$id"
+    fi
+  fi
   printf '%s\n' "$id"
 }
 
@@ -1490,7 +1724,7 @@ reconcile_list() {
 # The moot outcome. The evidence is what closes the call, and the `reconciled`
 # resolution mode is what keeps the record from claiming the captain answered.
 reconcile_close() {
-  local id=${1:-} evidence_file='' show state hold_kind body occurrence recorded_mode
+  local id=${1:-} evidence_file='' show state hold_kind body occurrence recorded_mode policy_owner
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1532,6 +1766,10 @@ reconcile_close() {
   fi
   [ "$hold_kind" = captain ] \
     || fail "task $id is not held for the captain; there is no captain call to reconcile"
+  policy_owner=$(policy_field "$(decode_shown_value "$body")" owner) || fail "invalid hold policy on $id"
+  if [ "$policy_owner" = owner ]; then
+    fail "only the owner may clear this hold; record reconciliation with note and request an owner answer"
+  fi
   if body_has_resolution_record "$body" \
     && [ "$(recorded_decision_digest "$body" || true)" = "$DECISION_DIGEST" ]; then
     recorded_mode=$(recorded_resolution_mode "$body" || true)
@@ -1762,9 +2000,10 @@ EOF
 # two comma-separated listing fields are read - both are slugs that precede any
 # quoted title - so a title containing commas or quotes cannot shift them.
 open_task_ids() {
-  local data
+  local data rows
   data=$(fm_backlog_data_absolute "$DATA") || return 1
-  fm_backlog_row_list "$data" 2>/dev/null | awk -F, '
+  rows=$(fm_backlog_row_list "$data" 2>/dev/null) || return
+  printf '%s\n' "$rows" | awk -F, '
     /^  [A-Za-z0-9._-]+,/ {
       id = $1
       sub(/^ +/, "", id)
@@ -1914,6 +2153,9 @@ command_open() {  # <task-id> [--identity] [--distinguish-absent]
 
 case "${1:-}" in
   hold) shift; command_hold "$@" ;;
+  review) shift; command_review "$@" ;;
+  scan) shift; command_scan "$@" ;;
+  pending) shift; command_pending "$@" ;;
   answer) shift; command_answer "$@" ;;
   answers) shift; command_answers "$@" ;;
   reconcile-requests) shift; command_reconcile_requests "$@" ;;

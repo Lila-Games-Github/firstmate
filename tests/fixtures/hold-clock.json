@@ -1,0 +1,10 @@
+{
+  "description": "Invented work items; no incident or transcript text",
+  "source_counts": {"cases": 4, "known_bad_controls": 4},
+  "cases": [
+    {"id": "T4.1", "task": "synthetic-review", "known_bad": "self hold without gate"},
+    {"id": "T4.2", "task": "synthetic-cutover", "known_bad": "reminder during quiet window"},
+    {"id": "T4.3", "task": "synthetic-invalid", "known_bad": "missing owner or owner auto-clear"},
+    {"id": "T4.4", "task": "synthetic-approval", "known_bad": "owner gate-review release"}
+  ]
+}

@@ -213,7 +213,7 @@ command_hold() {
   [ "$#" -ge 2 ] || { usage >&2; exit 2; }
   id=$(compose "$origin" "$key")
   shift 2
-  exec "$CAPTAIN_HOLD" hold "$id" --origin "$origin" "$@"
+  exec "$CAPTAIN_HOLD" hold "$id" --owner owner --origin "$origin" "$@"
 }
 
 case "${1:-}" in

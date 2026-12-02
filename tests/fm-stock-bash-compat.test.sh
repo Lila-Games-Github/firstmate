@@ -69,6 +69,7 @@ case "${0##*/}" in
   fm-pr-wait.test.sh) key=pr-wait; count=1 ;;
   fm-fix-stage.test.sh) key=fix-stage; count=10 ;;
   fm-request-intake.test.sh) key=request-intake; count=6 ;;
+  fm-captain-hold-lifecycle.test.sh) key=hold-clock; count=4 ;;
   fm-fresh-reader.test.sh) key=fresh-reader; count=1 ;;
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
@@ -98,6 +99,7 @@ SH
     fm-fleet-snapshot-view.test.sh \
     fm-wake-outcomes.test.sh \
     fm-bearings-snapshot.test.sh \
+    fm-captain-hold-lifecycle.test.sh \
     fm-public-followup.test.sh \
     fm-watch-triage.test.sh \
     fm-learning-candidate.test.sh \
@@ -130,6 +132,7 @@ run_fixture() {
   (cd "$tmp" && env \
     RUNNER_TEMP="$tmp/runner" \
     FM_STOCK_BASH_PARSE_TIMEOUT=1 \
+    FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT=1 \
     FM_STOCK_BASH_FLEET_TIMEOUT=1 \
     FM_STOCK_BASH_WAKE_OUTCOMES_TIMEOUT=1 \
     FM_STOCK_BASH_BEARINGS_TIMEOUT=1 \
@@ -180,7 +183,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 28 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 29 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -215,6 +218,7 @@ test_every_hung_consumer_is_named_and_streamed() {
     fi
   done <<'EOF'
 inventory|shell parse sweep
+hold-clock|hold policy through watcher, supervision and WP1 dispositions
 wake-outcomes|wake outcome acknowledgement and custom checks
 fleet|fleet snapshot and view
 bearings|Bearings snapshot
