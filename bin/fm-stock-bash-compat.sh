@@ -33,7 +33,7 @@ FIX_STAGE_TIMEOUT=${FM_STOCK_BASH_FIX_STAGE_TIMEOUT:-90}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage]" >&2
+    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage]" >&2
     exit 2
   fi
   selected=$2
@@ -129,6 +129,8 @@ run_consumer parse "shell parse sweep" "$PARSE_TIMEOUT" 0 "$STOCK_BASH" -c '
   done < "$shell_inventory"
   [ "$parse_fail" -eq 0 ]
 ' _ "$ROOT" "$STOCK_BASH" "$shell_inventory"
+run_consumer wake-outcomes "wake outcome acknowledgement and custom checks" 90 9 \
+  "$STOCK_BASH" "$ROOT/tests/fm-wake-outcomes.test.sh"
 run_consumer fleet "fleet snapshot and view" "$FLEET_TIMEOUT" 18 \
   "$STOCK_BASH" "$ROOT/tests/fm-fleet-snapshot-view.test.sh"
 # Keep the oversized parsed-backlog route separate from the 59-case suite.

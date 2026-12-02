@@ -126,6 +126,7 @@ ack_wakes() {  # <state>
     case "$(cat "$state/.watcher-down" 2>/dev/null || true)" in pending:*|announced:*) return 1 ;; esac
     return 0
   fi
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" \
     --recovery-generation "$generation"
 }
@@ -405,6 +406,7 @@ test_rearm_resurfaces_durable_queue_and_remote_open_decision() {
   generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$dir/replayed-decision-drain.err")
   [ "$sequence" = 0 ] && [ -n "$generation" ] \
     || fail "replayed decision recovery omitted its current acknowledgement generation"
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" --recovery-generation "$generation" \
     || fail "completed decision handling could not acknowledge current recovery"
   start_rearm_arm "$home" "$state" "$fakebin" "$dir/decision-successor-arm.out"
@@ -569,6 +571,7 @@ test_interrupted_handling_is_redrained_on_rearm() {
   generation=$(sed -n 's/^WAKE_ACK_REQUIRED:.*--ack-through [0-9][0-9]* --recovery-generation \([A-Za-z0-9._-][A-Za-z0-9._-]*\)$/\1/p' "$dir/replay-drain.err")
   [ -n "$sequence" ] && [ -n "$generation" ] \
     || fail "re-drain did not emit a generation-bound post-handling acknowledgement command"
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" \
     --recovery-generation "$generation" \
     || fail "completed replay could not acknowledge the handled wake"
@@ -717,6 +720,7 @@ test_handling_window_close_keeps_the_acknowledgement_valid() {
 
   [ "$(cat "$state/.watcher-down" 2>/dev/null || true)" = "pending:downtime:$generation" ] \
     || fail "repeated publications during handling replaced the outstanding recovery generation"
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$sequence" \
     --recovery-generation "$generation" 2> "$dir/ack.err" \
     || fail "the printed acknowledgement was rejected after repeated publications: $(cat "$dir/ack.err")"
@@ -729,6 +733,7 @@ test_handling_window_close_keeps_the_acknowledgement_valid() {
     2> "$dir/remaining-drain.err" || fail "remaining wake could not be re-drained"
   pair=$(drain_ack_pair "$dir/remaining-drain.err") \
     || fail "remaining drain did not print an acknowledgement command"
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "${pair%%$'\t'*}" \
     --recovery-generation "${pair##*$'\t'}" \
     || fail "remaining handling-window wake could not be acknowledged"
@@ -771,6 +776,7 @@ test_moved_generation_acknowledgement_is_self_healing() {
     || fail "first drain did not print a generation-bound acknowledgement command"
   first_sequence=${pair%%$'\t'*}
   first_generation=${pair##*$'\t'}
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$first_sequence" \
     --recovery-generation "$first_generation" \
     || fail "the first handled wake could not be acknowledged"
@@ -787,6 +793,7 @@ test_moved_generation_acknowledgement_is_self_healing() {
 
   # Replaying the stale pair must not fail, must not over-consume, and must not
   # retire the newer episode.
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "$first_sequence" \
     --recovery-generation "$first_generation" 2> "$dir/stale-ack.err" \
     || fail "a replayed stale acknowledgement was rejected instead of degrading safely"
@@ -801,6 +808,7 @@ test_moved_generation_acknowledgement_is_self_healing() {
 
   # The sequence alone owns consumption, so the handled rows go even while the
   # generation is stale, and only the episode stays pending.
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through 999 \
     --recovery-generation "$first_generation" 2> "$dir/stale-consume.err" \
     || fail "a stale acknowledgement refused to consume the rows it was given"
@@ -814,6 +822,7 @@ test_moved_generation_acknowledgement_is_self_healing() {
     2> "$dir/redrain.err" || fail "the remedy re-drain did not run"
   pair=$(drain_ack_pair "$dir/redrain.err") \
     || fail "the remedy re-drain did not print the newer acknowledgement command"
+  dispose_claimed_wakes "$state" main || fail "fixture outcome recording failed"
   FM_STATE_OVERRIDE="$state" "$DRAIN" --ack-through "${pair%%$'\t'*}" \
     --recovery-generation "${pair##*$'\t'}" \
     || fail "the newer recovery episode could not be acknowledged"
