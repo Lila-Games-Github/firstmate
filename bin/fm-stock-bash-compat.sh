@@ -33,7 +33,7 @@ FIX_STAGE_TIMEOUT=${FM_STOCK_BASH_FIX_STAGE_TIMEOUT:-90}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage]" >&2
+    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|fresh-reader|remote-landing|remote-export|remote-child|fix-stage]" >&2
     exit 2
   fi
   selected=$2
@@ -173,6 +173,9 @@ run_consumer teardown-farm "teardown testfarm request ownership" "$TEARDOWN_FARM
   "$STOCK_BASH" "$ROOT/tests/fm-teardown.test.sh"
 run_consumer merge "PR 19 local-merge branch resolution" "$MERGE_TIMEOUT" "$merge_assertions" \
   "$STOCK_BASH" "$ROOT/tests/fm-merge-local.test.sh"
+run_consumer pr-decide "guarded PR decision and single-use merge receipt" "$MERGE_TIMEOUT" 12 \
+  env BASH_ENV= FM_DECIDE_TEST_BASH="$STOCK_BASH" \
+  "$STOCK_BASH" "$ROOT/tests/fm-pr-decide.test.sh"
 run_consumer landing-conflicts "post-landing trial merge notification" "$MERGE_TIMEOUT" 4 \
   "$STOCK_BASH" "$ROOT/tests/fm-landing-conflicts.test.sh"
 run_consumer doorbell "worker gate and job doorbells" "$DOORBELL_TIMEOUT" 5 \

@@ -103,7 +103,13 @@
 # explicit captain instruction and never skips the live green check, the
 # away-grant check, or a captain hold.
 #
-# Usage: fm-pr-merge.sh [<task-id>] <pr-url> [--attended-override] [--allow-red <check-name>] [-- <extra forge merge args>]
+# --expected-head binds an upstream candidate to the live preflight as well as
+# the forge call; a changed head refuses rather than merging the newer commits.
+# It adds no requirement that the PR be up to date with its base.
+# --attempt-key is the decider's 64-character hex record key; its durable
+# single-use receipt is written only after all preflight gates, immediately
+# before the forge command. The decider helper owns the receipt format.
+# Usage: fm-pr-merge.sh [<task-id>] <pr-url> [--expected-head <sha>] [--attempt-key <key>] [--attended-override] [--allow-red <check-name>] [-- <extra forge merge args>]
 #
 # On GitLab, this script confirms the MR is actually merged before reporting it;
 # an auto-merge-queued or unconfirmed request leaves the poll armed and records
@@ -172,9 +178,27 @@ PR_NUMBER=$FM_PR_NUMBER
 # rebuilt from the parsed identity rather than read from any ambient default.
 PROJECT_URL="https://$FM_PR_HOST/$FM_PR_PATH"
 ATTENDED_OVERRIDE=false
+EXPECTED_HEAD=
+ATTEMPT_KEY=
 ALLOW_RED=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --attempt-key)
+      if [ -n "$ATTEMPT_KEY" ] || ! [[ ${2:-} =~ ^[a-f0-9]{64}$ ]]; then
+        echo "error: --attempt-key requires one SHA-256 record key" >&2
+        exit 2
+      fi
+      ATTEMPT_KEY=$2
+      shift 2
+      ;;
+    --expected-head)
+      if [ -n "$EXPECTED_HEAD" ] || ! fm_pr_head_valid "${2:-}"; then
+        echo "error: --expected-head requires one valid head commit" >&2
+        exit 2
+      fi
+      EXPECTED_HEAD=$2
+      shift 2
+      ;;
     --attended-override)
       ATTENDED_OVERRIDE=true
       shift
@@ -514,6 +538,10 @@ FIELDS
   fi
   printf 'verified: %s is open and mergeable, with a successful pipeline at head %s\n' \
     "$URL" "$live_head" >&2
+  if [ -n "$EXPECTED_HEAD" ] && [ "$EXPECTED_HEAD" != "$live_head" ]; then
+    echo "error: candidate head changed before merge; refusing" >&2
+    return 1
+  fi
   FM_PR_MERGE_HEAD=$live_head
   FM_PR_GITLAB_ASYNC_CONFIGURED=$async_configured
 }
@@ -618,6 +646,10 @@ EOF
   fi
   printf 'verified: %s is open and mergeable, with every required check green at head %s\n' \
     "$URL" "$live_head" >&2
+  if [ -n "$EXPECTED_HEAD" ] && [ "$EXPECTED_HEAD" != "$live_head" ]; then
+    echo "error: candidate head changed before merge; refusing" >&2
+    return 1
+  fi
   FM_PR_MERGE_HEAD=$live_head
   FM_PR_GITHUB_BASE=$base
 }
@@ -1129,6 +1161,10 @@ case "$PROVIDER" in
       FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.py" guard-merge "$ID" "$URL" "$FM_PR_MERGE_HEAD" || exit 1
     fi
     merge_status=0
+    if [ -n "$ATTEMPT_KEY" ]; then
+      FM_STATE_OVERRIDE="$STATE" python3 "$SCRIPT_DIR/fm-pr-decide.py" \
+        --record-attempt "$ATTEMPT_KEY" --head "$FM_PR_MERGE_HEAD" || exit 1
+    fi
     merge_output=$(gh pr merge "$PR_NUMBER" --repo "$PR_OWNER/$PR_REPO" \
       --match-head-commit "$FM_PR_MERGE_HEAD" \
       "${merge_args[@]+"${merge_args[@]}"}" "$@" 2>&1) || merge_status=$?
@@ -1191,6 +1227,10 @@ case "$PROVIDER" in
     gitlab_merge_args=()
     if [ "$FM_PR_AWAY_POSTURE" = true ]; then
       gitlab_merge_args=(--auto-merge=false)
+    fi
+    if [ -n "$ATTEMPT_KEY" ]; then
+      FM_STATE_OVERRIDE="$STATE" python3 "$SCRIPT_DIR/fm-pr-decide.py" \
+        --record-attempt "$ATTEMPT_KEY" --head "$FM_PR_MERGE_HEAD" || exit 1
     fi
     GITLAB_HOST="$FM_PR_HOST" glab mr merge "$PR_NUMBER" -R "$PROJECT_URL" \
       --sha "$FM_PR_MERGE_HEAD" --yes "$@" "${gitlab_merge_args[@]+"${gitlab_merge_args[@]}"}" || merge_status=$?
