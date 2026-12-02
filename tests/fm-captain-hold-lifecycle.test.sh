@@ -1506,7 +1506,7 @@ test_secondmate_reconcile_publishes_before_request_retirement() {
 # answer time, a card-declared release mode frees held work, freeform prose can
 # forge nothing, and a replayed capture is idempotent.
 test_bound_channel_answers_close_at_answer_time() {
-  local home id sid artifact result out show rc
+  local home id sid artifact result out show rc reconcile_id
   home=$(make_home channel-answer-closure)
   id=sample-eval-proposal
   mkdir -p "$home/data/$id"
@@ -1662,12 +1662,17 @@ SH
   assert_contains "$show" "state: queued" "a bare captured reconcile selection closed its task"
   assert_contains "$show" "held: yes" "a bare captured reconcile selection released its task"
   printf 'The captured call is moot.\n' > "$home/source-reconcile-evidence.txt"
-  run_captain "$home" reconcile close sample-source-reconcile \
-    --evidence-file "$home/source-reconcile-evidence.txt" >/dev/null \
-    || fail "the annotated captured request did not authorize evidence-backed closure"
-  run_captain "$home" reconcile close sample-bare-reconcile \
-    --evidence-file "$home/source-reconcile-evidence.txt" >/dev/null \
-    || fail "the bare captured request did not authorize evidence-backed closure"
+  for reconcile_id in sample-source-reconcile sample-bare-reconcile; do
+    if run_captain "$home" reconcile close "$reconcile_id" \
+      --evidence-file "$home/source-reconcile-evidence.txt" > "$home/refused.out" 2> "$home/refused.err"; then
+      fail "a captured re-check request cleared an explicit owner hold"
+    fi
+    assert_grep 'only the owner may clear' "$home/refused.err" "owner-only reconciliation refusal was missing"
+    run_captain "$home" reconcile note "$reconcile_id" --note-file "$home/source-reconcile-evidence.txt" >/dev/null \
+      || fail "a captured re-check request could not record its evidence without clearing the owner hold"
+    show=$(tasks_in "$home" show "$reconcile_id" --full)
+    assert_contains "$show" 'held: yes' "a captured reconciliation note released the owner hold"
+  done
 
   # Replaying the same capture is a no-op, not a rejected different decision. A
   # run that could not close every answered key still reports nonzero.
@@ -4130,7 +4135,7 @@ test_t42_worker_question_and_quiet_window() {
 }
 
 test_t43_owner_contract_refusals() {
-  local home
+  local home legacy_id
   home=$(hold_clock_home clock-invalid)
   if run_captain "$home" hold no-owner --title 'Missing owner' --reason 'Choose a path?' \
     > "$home/no-owner.out" 2> "$home/no-owner.err"; then fail 'T4.3 missing owner accepted'; fi
@@ -4189,6 +4194,12 @@ PYAUTH
   if run_captain "$bad_home" pending > "$bad_home/pending.out" 2> "$bad_home/pending.err"; then
     fail 'T4.3 unreadable backend let supervision stop'
   fi
+  legacy_id=$(PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
+    "$ROOT/bin/fm-decision-hold.sh" hold synthetic-origin gate --title 'Legacy approval' --reason 'Approve?' \
+    2> "$home/legacy-question.txt") || fail 'T4.3 legacy hold failed'
+  [ "$legacy_id" = synthetic-origin-decision-gate ] || fail 'T4.3 legacy identity stdout changed'
+  assert_grep '### Decision: synthetic-origin-decision-gate' "$home/legacy-question.txt" 'T4.3 legacy question was lost'
   pass 'T4.3 explicit owner mandatory; auto-clear refused; WP3 attribution scoped; date never releases approval'
 }
 
