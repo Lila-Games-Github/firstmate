@@ -50,7 +50,7 @@ fm_sup_stat_mtime() {
 # Always returns 0; callers read the vars, or use fm_supervision_unhealthy below.
 fm_supervision_status() {
   local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} meta source check id beat m age stage rows
-  local stage_helper outcome_helper hold_helper
+  local stage_helper outcome_helper hold_helper hold_data
   stage_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-fix-stage.py"
   outcome_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-wake-outcome.py"
   hold_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-captain-hold.sh"
@@ -97,8 +97,13 @@ fm_supervision_status() {
     FM_SUP_WAITS=$(python3 "$outcome_helper" --state "$state" --queue "$state/.wake-queue" waiting 2>/dev/null) \
       || FM_SUP_WAITS=1
   fi
-  FM_SUP_HOLDS=$(FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
-    "$hold_helper" pending 2>/dev/null) || FM_SUP_HOLDS=1
+  # An empty home has no hold store; avoid loading the helper on that hot path.
+  hold_data="${FM_DATA_OVERRIDE:-${FM_HOME:-${state%/*}}/data}"
+  FM_SUP_HOLDS=0
+  if [ -d "$hold_data" ]; then
+    FM_SUP_HOLDS=$(FM_HOME="${FM_HOME:-${state%/*}}" FM_STATE_OVERRIDE="$state" \
+      "$hold_helper" pending 2>/dev/null) || FM_SUP_HOLDS=1
+  fi
   case "$FM_SUP_HOLDS" in ''|*[!0-9]*) FM_SUP_HOLDS=1 ;; esac
   if [ "$FM_SUP_IN_FLIGHT" -gt 0 ] \
     || [ -f "$state/x-watch.check.sh" ] \
