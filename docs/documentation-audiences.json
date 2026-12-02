@@ -241,11 +241,19 @@
       "audience": "agent-runtime"
     },
     {
-      "path": ".agents/skills/one-way-gate/SKILL.md",
+      "path": ".agents/skills/review-lessons/SKILL.md",
       "audience": "agent-runtime"
     },
     {
       "path": ".agents/skills/playbot-workspace-retirement/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/one-way-gate/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
+      "path": ".agents/skills/rule-tradeoffs/SKILL.md",
       "audience": "agent-runtime"
     },
     {
@@ -266,14 +274,6 @@
     },
     {
       "path": ".agents/skills/quota-array-dispatch/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/review-lessons/SKILL.md",
-      "audience": "agent-runtime"
-    },
-    {
-      "path": ".agents/skills/rule-tradeoffs/SKILL.md",
       "audience": "agent-runtime"
     },
     {
@@ -341,10 +341,6 @@
       "audience": "operator-current"
     },
     {
-      "path": "docs/captain-hold-lifecycle.md",
-      "audience": "maintainer-architecture"
-    },
-    {
       "path": "docs/cd-guard.md",
       "audience": "maintainer-architecture"
     },
@@ -361,7 +357,15 @@
       "audience": "operator-current"
     },
     {
+      "path": "docs/captain-hold-lifecycle.md",
+      "audience": "maintainer-architecture"
+    },
+    {
       "path": "docs/documentation-audiences.md",
+      "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/extension-bindings.md",
       "audience": "maintainer-architecture"
     },
     {
@@ -391,10 +395,6 @@
     {
       "path": "docs/examples/wedge-alarm",
       "audience": "operator-example"
-    },
-    {
-      "path": "docs/extension-bindings.md",
-      "audience": "maintainer-architecture"
     },
     {
       "path": "docs/fm-test-isolation-proof.md",
@@ -437,12 +437,12 @@
       "audience": "operator-current"
     },
     {
-      "path": "docs/scripts.md",
-      "audience": "operator-current"
-    },
-    {
       "path": "docs/secondmate-parent-channel.md",
       "audience": "maintainer-architecture"
+    },
+    {
+      "path": "docs/scripts.md",
+      "audience": "operator-current"
     },
     {
       "path": "docs/sessionstart-nudge.md",
