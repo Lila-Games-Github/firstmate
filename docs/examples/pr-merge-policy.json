@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "repository": "example/FrogPile",
+  "source_ref": "example only: replace with the project's written merge-policy reference",
+  "rules": [
+    {"source": "backport/*", "target": "development", "kind": "backport", "authors": ["example-backport-owner"], "method": "merge"},
+    {"source": "feat/*", "target": "development", "kind": "teammate", "authors": ["example-teammate"], "method": "squash"},
+    {"source": "fix/*", "target": "development", "kind": "teammate", "authors": ["example-teammate"], "method": "squash"},
+    {"source": "feat/*", "target": "development", "kind": "worker", "authors": ["example-worker-owner"], "method": "squash"},
+    {"source": "Urgent/*", "target": "development", "kind": "urgent", "authors": ["example-worker-owner"], "method": "squash"},
+    {"source": "development", "target": "staging", "kind": "promotion", "authors": ["example-release-owner"], "method": "merge"}
+  ],
+  "parents": {}
+}

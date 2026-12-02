@@ -42,6 +42,7 @@ case "${0##*/}" in
   fm-watch-triage.test.sh) key=watch-churn; count=1 ;;
   fm-learning-candidate.test.sh) key=learning; count=1 ;;
   fm-rule-guard.test.sh) key=rule-reminder; count=1 ;;
+  fm-session-start.test.sh) key=startup-rule-reminder; count=1 ;;
   fm-landing-queue.test.sh)
     if [ "${FM_LANDING_QUEUE_TEST_ONLY:-}" = spec ]; then
       key=landing-spec; count=20
@@ -52,6 +53,7 @@ case "${0##*/}" in
   fm-worker-timing.test.sh) key=worker-timing; count=6 ;;
   fm-teardown.test.sh) key=teardown-farm; count=5 ;;
   fm-merge-local.test.sh) key=merge; count=23 ;;
+  fm-pr-decide.test.sh) key=pr-decide; count=12 ;;
   fm-landing-conflicts.test.sh) key=landing-conflicts; count=4 ;;
   fm-worker-doorbell.test.sh) key=doorbell; count=5 ;;
   fm-lane-send.test.sh) key=lane-send; count=6 ;;
@@ -91,10 +93,12 @@ SH
     fm-watch-triage.test.sh \
     fm-learning-candidate.test.sh \
     fm-rule-guard.test.sh \
+    fm-session-start.test.sh \
     fm-landing-queue.test.sh \
     fm-worker-timing.test.sh \
     fm-teardown.test.sh \
     fm-merge-local.test.sh \
+    fm-pr-decide.test.sh \
     fm-landing-conflicts.test.sh \
     fm-worker-doorbell.test.sh \
     fm-lane-send.test.sh \
@@ -166,7 +170,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 24 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 26 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -207,6 +211,7 @@ oversized|Bearings oversized parsed-backlog route
 public-followup|public-followup empty-lock register
 watch-churn|watcher churn deferral
 learning|PR 18 learning-candidate NUL enumeration
+startup-rule-reminder|startup correction reminder counters
 landing|landing-queue test farm resolve, watcher sweep, and front step-back
 landing-spec|landing queue speculative candidate and watcher auto-land
 worker-timing|worker timing status and teardown record
