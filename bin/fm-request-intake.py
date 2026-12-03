@@ -307,7 +307,7 @@ def scoped_hold(identifier, reason, captain):
     if waiting:
         scoped_reason += "; stated prerequisites also gate: " + ", ".join(waiting)
     if captain:
-        run("fm-captain-hold.sh", "hold", identifier, "--reason", scoped_reason)
+        run("fm-captain-hold.sh", "hold", identifier, "--owner", "owner", "--reason", scoped_reason)
     else:
         tasks("hold", identifier, "--reason", scoped_reason, "--kind", "external")
     return {"affected": identifier, "unaffected": unaffected, "waiting": waiting, "reason": reason}

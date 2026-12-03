@@ -130,7 +130,7 @@ test_t12() {
 }
 
 test_t13() {
-  local dir due real_python
+  local dir due real_python remaining
   dir=$(make_case t13-future)
   emit "$dir" reef "$FACTS" >/dev/null
   drain "$dir"
@@ -149,7 +149,8 @@ test_t13() {
   drain "$dir"
   due=$(( $(date +%s) + 10 ))
   wait_outcome "$dir" 1 "$due"; ack "$dir"
-  while [ "$(date +%s)" -lt "$due" ]; do sleep 0.1; done
+  remaining=$((due - $(date +%s)))
+  if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi
   # No check script or fresh producer output exists at the deadline.
   # Delay the real deadline codec to expose a short checkpoint
   # deterministically, without replacing any queue, journal or deadline state.

@@ -32,10 +32,11 @@ PR_WAIT_TIMEOUT=${FM_STOCK_BASH_PR_WAIT_TIMEOUT:-30}
 FRESH_READER_TIMEOUT=${FM_STOCK_BASH_FRESH_READER_TIMEOUT:-30}
 FIX_STAGE_TIMEOUT=${FM_STOCK_BASH_FIX_STAGE_TIMEOUT:-90}
 REQUEST_INTAKE_TIMEOUT=${FM_STOCK_BASH_REQUEST_INTAKE_TIMEOUT:-120}
+HOLD_CLOCK_TIMEOUT=${FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|startup-memory|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority]" >&2
+    echo "usage: $0 [--consumer parse|startup-memory|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority|hold-clock]" >&2
     exit 2
   fi
   selected=$2
@@ -50,6 +51,7 @@ validate_timeout() {
   esac
 }
 validate_timeout FM_STOCK_BASH_PARSE_TIMEOUT "$PARSE_TIMEOUT"
+validate_timeout FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT "$HOLD_CLOCK_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FLEET_TIMEOUT "$FLEET_TIMEOUT"
 validate_timeout FM_STOCK_BASH_BEARINGS_TIMEOUT "$BEARINGS_TIMEOUT"
 validate_timeout FM_STOCK_BASH_BEARINGS_OVERSIZED_TIMEOUT "$BEARINGS_OVERSIZED_TIMEOUT"
@@ -225,6 +227,8 @@ run_consumer fix-stage "per-fix stage boundaries and consumers" "$FIX_STAGE_TIME
 # Intake calls the existing home-addressed backlog and captain-hold shells.
 run_consumer request-intake "multi-action request backlog and hold entrypoints" "$REQUEST_INTAKE_TIMEOUT" 6 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-request-intake.test.sh"
+run_consumer hold-clock "hold policy through watcher, supervision and WP1 dispositions" "$HOLD_CLOCK_TIMEOUT" 4 \
+  env FM_HOLD_CLOCK_ONLY=1 FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-captain-hold-lifecycle.test.sh"
 [ "$ran_consumer" -eq 1 ] || {
   echo "::error::unknown stock Bash consumer: $selected" >&2
   exit 2
