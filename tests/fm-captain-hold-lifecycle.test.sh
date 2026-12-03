@@ -32,6 +32,7 @@ make_home() {  # <name>
 EOF
   fakebin=$(fm_fakebin "$home")
   fm_fake_exit0 "$fakebin" tmux treehouse no-mistakes gh gh-axi
+  if [ -n "${FM_STOCK_BASH_BIN:-}" ]; then ln -s "$FM_STOCK_BASH_BIN" "$fakebin/bash"; fi
   printf '%s\n' "$home"
 }
 
@@ -610,7 +611,7 @@ SH
   PATH="$fb:$PATH" REAL_TASKS_AXI="$TASKS_AXI_BIN" \
     FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
-    "$ROOT/bin/fm-captain-hold.sh" hold "$id" --reason "captain must decide" >/dev/null \
+    "$ROOT/bin/fm-captain-hold.sh" hold "$id" --owner owner --reason "captain must decide" >/dev/null \
     || fail "holding on a beads-configured home failed without a markdown backlog"
   assert_grep "hold $id" "$log" \
     "the captain-hold mutation never reached the configured backend"
@@ -708,17 +709,17 @@ EOF
     fail "completion accepted an inventory entry that names no task"
   fi
 
-  run_captain "$home" hold sample-route-call \
+  run_captain "$home" hold sample-route-call --owner owner \
     --title "Choose route: north, south" --reason "captain route and access choices pending" \
     --repo sample --origin "$id" >/dev/null \
     || fail "could not register the captain-held task"
-  run_captain "$home" hold sample-route-call \
+  run_captain "$home" hold sample-route-call --owner owner \
     --title "Choose route: north, south" --reason "captain route and access choices pending" \
     --repo sample >/dev/null \
     || fail "idempotent hold retry failed"
   [ "$(grep -cE "^- \[ \] sample-route-call -" "$home/data/backlog.md")" = 1 ] \
     || fail "idempotent retry duplicated the captain-held task"
-  if run_captain "$home" hold sample-route-call --title "A different title" \
+  if run_captain "$home" hold sample-route-call --owner owner --title "A different title" \
     --reason "captain route and access choices pending" > "$home/title.out" 2> "$home/title.err"; then
     fail "hold accepted a changed title on an existing task"
   fi
@@ -777,7 +778,7 @@ test_answer_records_and_closes() {
   write_origin_meta "$home" "$id"
   printf 'done: report complete\n' > "$home/state/$id.status"
   printf '# Guard review\n\nOne captain choice remains.\n' > "$home/data/$id/report.md"
-  run_captain "$home" hold sample-guard-call \
+  run_captain "$home" hold sample-guard-call --owner owner \
     --title "Choose the guard option" --reason "captain guard choice pending" --repo sample >/dev/null \
     || fail "could not register the captain-held task"
   run_captain "$home" complete "$id" sample-guard-call >/dev/null \
@@ -850,7 +851,7 @@ EOF
   tasks_in "$home" add sample-widget "Ship the sample widget" --kind ship --repo sample \
     --body-file "$home/widget-body.txt" >/dev/null \
     || fail "could not create the held work item"
-  FM_CAPTAIN_HOLD_NOW=2026-06-01T12:00:00Z run_captain "$home" hold sample-widget \
+  FM_CAPTAIN_HOLD_NOW=2026-06-01T12:00:00Z run_captain "$home" hold sample-widget --owner owner \
     --reason "captain go needed before shipping" >/dev/null \
     || fail "could not hold the work item for the captain"
   printf 'Not urgent; ship it as planned.\n' > "$home/go.txt"
@@ -880,7 +881,7 @@ EOF
 
   tasks_in "$home" add sample-empty-label-widget "Ship without a display label" \
     --kind ship --repo sample >/dev/null
-  run_captain "$home" hold sample-empty-label-widget --reason "captain go needed" >/dev/null
+  run_captain "$home" hold sample-empty-label-widget --owner owner --reason "captain go needed" >/dev/null
   out=$(printf 'sample-empty-label-widget\tgo\t\trelease\n' \
     | run_captain "$home" answers --source "empty-label release fixture") \
     || fail "an empty answer label shifted the release close mode"
@@ -893,7 +894,7 @@ EOF
     "an empty-label release recorded the wrong close mode"
 
   # A NEW captain gate on the same task later takes a NEW answer.
-  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-widget \
+  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-widget --owner owner \
     --reason "captain pricing call needed" >/dev/null \
     || fail "could not re-hold the released work item"
   snap=$(PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
@@ -955,7 +956,7 @@ exec "$REAL_TASKS_AXI" "$@"
 EOF
   chmod +x "$home/fakebin/tasks-axi"
 
-  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-old-call \
+  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-old-call --owner owner \
     --reason "captain route choice pending" >/dev/null \
     || fail "hold was published before its hold-set stamp"
   assert_present "$home/hold-observed-after-stamp" \
@@ -965,7 +966,7 @@ EOF
   assert_contains "$show" "Captain hold set: 2026-07-14T12:00:00Z" \
     "the visible captain hold lost its timestamp"
 
-  if FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-stamp-failure \
+  if FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-stamp-failure --owner owner \
     --reason "captain route choice pending" > "$home/stamp-failure.out" 2> "$home/stamp-failure.err"; then
     fail "hold succeeded after its timestamp update failed"
   fi
@@ -986,7 +987,7 @@ test_interrupted_answer_preserves_hold_age() {
 
 ## Done
 EOF
-  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-interrupted-call \
+  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-interrupted-call --owner owner \
     --reason "captain route choice pending" >/dev/null \
     || fail "could not hold the interrupted-answer fixture"
   printf 'Not urgent in the historical answer.\n' > "$home/interrupted-answer.txt"
@@ -1061,19 +1062,19 @@ test_deferral_leaves_captains_call_until_due() {
 
 ## Done
 EOF
-  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-existing-call \
+  FM_CAPTAIN_HOLD_NOW=2026-07-14T12:00:00Z run_captain "$home" hold sample-existing-call --owner owner \
     --reason "captain choice on existing work" >/dev/null \
     || fail "could not hold the existing task"
-  FM_CAPTAIN_HOLD_NOW=2026-07-20T12:00:00Z run_captain "$home" hold sample-existing-call \
+  FM_CAPTAIN_HOLD_NOW=2026-07-20T12:00:00Z run_captain "$home" hold sample-existing-call --owner owner \
     --reason "captain choice on existing work" >/dev/null \
     || fail "could not repeat the existing task hold"
-  run_captain "$home" hold sample-later-call --title "Revisit the sample plan" \
+  run_captain "$home" hold sample-later-call --owner owner --title "Revisit the sample plan" \
     --reason "captain deferred revisit later" --repo sample --until 2026-08-01 >/dev/null \
     || fail "could not register the deferred captain call"
-  run_captain "$home" hold sample-now-call --title "Decide the sample cut" \
+  run_captain "$home" hold sample-now-call --owner owner --title "Decide the sample cut" \
     --reason "captain cut choice pending" --repo sample >/dev/null \
     || fail "could not register the live captain call"
-  if run_captain "$home" hold sample-bad-date --title "Bad date" \
+  if run_captain "$home" hold sample-bad-date --owner owner --title "Bad date" \
     --reason "captain choice" --until 2026-8-1 > "$home/bad-date.out" 2> "$home/bad-date.err"; then
     fail "hold accepted a malformed --until date"
   fi
@@ -1136,7 +1137,7 @@ test_out_of_band_close_is_recordable() {
   write_origin_meta "$home" "$id"
   printf 'done: report complete\n' > "$home/state/$id.status"
   printf '# Sample full run review\n\nOne captain choice remains.\n' > "$home/data/$id/report.md"
-  run_captain "$home" hold sample-submission-call --title "Choose the sample submission" \
+  run_captain "$home" hold sample-submission-call --owner owner --title "Choose the sample submission" \
     --reason "captain submission choice pending" --repo sample --origin "$id" >/dev/null \
     || fail "could not register the captain-held task"
   run_captain "$home" complete "$id" sample-submission-call >/dev/null \
@@ -1205,7 +1206,7 @@ test_visual_review_uses_shared_completion_owner() {
 
   mkdir -p "$home/.lavish"
   printf '<html><body>Synthetic sample board</body></html>\n' > "$home/.lavish/sample-board.html"
-  run_captain "$home" hold sample-layout-call --title "Choose the sample layout" \
+  run_captain "$home" hold sample-layout-call --owner owner --title "Choose the sample layout" \
     --reason "captain layout choice pending" --repo sample --origin "$id" >/dev/null \
     || fail "post-teardown visual review could not use the shared hold owner"
   run_captain "$home" complete "$id" sample-layout-call >/dev/null \
@@ -1311,7 +1312,7 @@ EOF
   write_origin_meta "$mate" "$origin"
   printf 'done: report and visual review complete\n' > "$mate/state/$origin.status"
   printf '# Sample secondmate review\n\nOne captain choice remains.\n' > "$mate/data/$origin/report.md"
-  run_captain "$mate" hold sample-release-call --title "Choose the sample release" \
+  run_captain "$mate" hold sample-release-call --owner owner --title "Choose the sample release" \
     --reason "captain release choice pending" --repo sample --origin "$origin" >/dev/null \
     || fail "secondmate-owned hold creation failed"
   run_captain "$mate" complete "$origin" sample-release-call >/dev/null \
@@ -1368,17 +1369,17 @@ EOF
   tasks_in "$mate" add quoted-record-call "Choose quoted record handling" --kind ship --repo sample \
     --body 'Documentation quote: Resolution recorded by fm-captain-hold.' >/dev/null \
     || fail "could not create quoted-record captain call"
-  run_captain "$mate" hold quoted-record-call --reason "quoted record choice pending" \
+  run_captain "$mate" hold quoted-record-call --owner owner --reason "quoted record choice pending" \
     --origin quoted-origin >/dev/null || fail "quoted-record hold failed"
   assert_grep 'needs-decision [key=captain-hold-quoted-record-call-1]: captain hold quoted-record-call: quoted record choice pending' \
     "$channel" "body prose was incorrectly counted as a resolution record"
 
-  run_captain "$mate" hold mate-call --title "Choose the mate release" \
+  run_captain "$mate" hold mate-call --owner owner --title "Choose the mate release" \
     --reason "release choice pending" --repo sample >/dev/null \
     || fail "mate hold failed"
   assert_grep 'needs-decision [key=captain-hold-mate-call-1]: captain hold mate-call: release choice pending' \
     "$channel" "the mate's hold did not reach the parent channel"
-  run_captain "$mate" hold mate-call --reason "release choice pending" >/dev/null \
+  run_captain "$mate" hold mate-call --owner owner --reason "release choice pending" >/dev/null \
     || fail "repeated mate hold failed"
   [ "$(grep -c 'captain-hold-mate-call-1' "$channel")" = 1 ] \
     || fail "a repeated hold duplicated the parent decision: $(cat "$channel")"
@@ -1389,7 +1390,7 @@ EOF
   assert_grep 'resolved [key=captain-hold-mate-call-1]: captain hold mate-call: released' \
     "$channel" "the released answer did not close the parent decision"
 
-  run_captain "$mate" hold mate-call --reason "second release choice" >/dev/null \
+  run_captain "$mate" hold mate-call --owner owner --reason "second release choice" >/dev/null \
     || fail "re-hold after release failed"
   assert_grep 'needs-decision [key=captain-hold-mate-call-2]: captain hold mate-call: second release choice' \
     "$channel" "a re-held task did not open a distinct parent decision"
@@ -1405,7 +1406,7 @@ EOF
   [ "$(grep -c 'captain-hold-mate-call' "$channel")" = 4 ] \
     || fail "unexpected parent channel contents: $(cat "$channel")"
 
-  run_captain "$mate" hold batch-call --title "Choose the batch release" \
+  run_captain "$mate" hold batch-call --owner owner --title "Choose the batch release" \
     --reason "batch choice pending" --repo sample >/dev/null \
     || fail "batch hold failed"
   mv "$channel" "$channel.saved"
@@ -1423,7 +1424,7 @@ EOF
   [ "$(grep -c 'resolved \[key=captain-hold-batch-call-1\]' "$channel")" = 1 ] \
     || fail "batch retry did not restore exactly one parent resolution: $(cat "$channel")"
 
-  run_captain "$parent" hold main-call --title "Choose the main release" \
+  run_captain "$parent" hold main-call --owner owner --title "Choose the main release" \
     --reason "main choice pending" --repo sample >/dev/null || fail "main hold failed"
   [ ! -e "$parent/state/parent-replies.status" ] || fail "a main home wrote a parent reply"
   assert_no_grep 'captain-hold-main-call' "$channel" "a main home's hold leaked onto a mate channel"
@@ -1442,7 +1443,7 @@ test_secondmate_reconcile_publishes_before_request_retirement() {
 
   tasks_in "$mate" add reconcile-channel-call "Verify the mate call" --kind ship --repo sample >/dev/null \
     || fail "could not create the reconcile channel call"
-  run_captain "$mate" hold reconcile-channel-call --reason "verify current release state" >/dev/null \
+  tasks_in "$mate" hold reconcile-channel-call --kind captain --reason "verify current release state" >/dev/null \
     || fail "could not hold the reconcile channel call"
   request_reconciles "$mate" reconcile-board reconcile-channel-call \
     || fail "could not request the channel reconciliation"
@@ -1474,7 +1475,7 @@ test_secondmate_reconcile_publishes_before_request_retirement() {
     || fail "the reconciliation retry duplicated or changed its parent resolution: $(cat "$channel")"
   tasks_in "$mate" add answer-channel-call "Answer the mate call" --kind ship --repo sample >/dev/null \
     || fail "could not create the normal-answer channel call"
-  run_captain "$mate" hold answer-channel-call --reason "captain answer needed" >/dev/null \
+  run_captain "$mate" hold answer-channel-call --owner owner --reason "captain answer needed" >/dev/null \
     || fail "could not hold the normal-answer channel call"
   request_reconciles "$mate" reconcile-board answer-channel-call \
     || fail "could not create the normal-answer retry trigger"
@@ -1505,7 +1506,7 @@ test_secondmate_reconcile_publishes_before_request_retirement() {
 # answer time, a card-declared release mode frees held work, freeform prose can
 # forge nothing, and a replayed capture is idempotent.
 test_bound_channel_answers_close_at_answer_time() {
-  local home id sid artifact result out show rc
+  local home id sid artifact result out show rc reconcile_id
   home=$(make_home channel-answer-closure)
   id=sample-eval-proposal
   mkdir -p "$home/data/$id"
@@ -1514,27 +1515,27 @@ test_bound_channel_answers_close_at_answer_time() {
   write_origin_meta "$home" "$id"
   printf 'done: proposal deck ready for the captain\n' > "$home/state/$id.status"
   printf '# Sample eval proposal\n\nThree captain choices remain.\n' > "$home/data/$id/report.md"
-  run_captain "$home" hold sample-membership-call --title "Captain call: membership" \
+  run_captain "$home" hold sample-membership-call --owner owner --title "Captain call: membership" \
     --reason "captain membership choice pending" --repo sample --origin "$id" >/dev/null
-  run_captain "$home" hold sample-headline-call --title "Captain call: headline" \
+  run_captain "$home" hold sample-headline-call --owner owner --title "Captain call: headline" \
     --reason "captain headline choice pending" --repo sample --origin "$id" >/dev/null
-  run_captain "$home" hold sample-forged-call --title "Captain call: forged" \
+  run_captain "$home" hold sample-forged-call --owner owner --title "Captain call: forged" \
     --reason "captain forged choice pending" --repo sample --origin "$id" >/dev/null
-  run_captain "$home" hold sample-invalid-close-call --title "Captain call: invalid close" \
+  run_captain "$home" hold sample-invalid-close-call --owner owner --title "Captain call: invalid close" \
     --reason "captain close mode validation pending" --repo sample --origin "$id" >/dev/null
-  run_captain "$home" hold sample-source-reconcile --title "Captain call: reconcile" \
+  run_captain "$home" hold sample-source-reconcile --owner owner --title "Captain call: reconcile" \
     --reason "captain re-check pending" --repo sample --origin "$id" >/dev/null
-  run_captain "$home" hold sample-bare-reconcile --title "Captain call: bare reconcile" \
+  run_captain "$home" hold sample-bare-reconcile --owner owner --title "Captain call: bare reconcile" \
     --reason "captain bare re-check pending" --repo sample --origin "$id" >/dev/null
-  run_captain "$home" hold sample-old-shape --title "Captain call: old board shape" \
+  run_captain "$home" hold sample-old-shape --owner owner --title "Captain call: old board shape" \
     --reason "captain old board pending" --repo sample --origin "$id" >/dev/null
-  run_captain "$home" hold sample-old-reconcile --title "Captain call: old bare reconcile" \
+  run_captain "$home" hold sample-old-reconcile --owner owner --title "Captain call: old bare reconcile" \
     --reason "captain old bare reconcile pending" --repo sample --origin "$id" >/dev/null
-  run_captain "$home" hold sample-old-reconcile-note --title "Captain call: old annotated reconcile" \
+  run_captain "$home" hold sample-old-reconcile-note --owner owner --title "Captain call: old annotated reconcile" \
     --reason "captain old annotated reconcile pending" --repo sample --origin "$id" >/dev/null
   tasks_in "$home" add sample-gated-work "Gated sample work" --kind ship --repo sample \
     --body 'Gated work plan.' >/dev/null
-  run_captain "$home" hold sample-gated-work --reason "captain go needed" >/dev/null
+  run_captain "$home" hold sample-gated-work --owner owner --reason "captain go needed" >/dev/null
   run_captain "$home" complete "$id" \
     sample-membership-call sample-headline-call sample-forged-call sample-invalid-close-call \
     sample-source-reconcile sample-bare-reconcile sample-old-shape sample-old-reconcile \
@@ -1661,12 +1662,17 @@ SH
   assert_contains "$show" "state: queued" "a bare captured reconcile selection closed its task"
   assert_contains "$show" "held: yes" "a bare captured reconcile selection released its task"
   printf 'The captured call is moot.\n' > "$home/source-reconcile-evidence.txt"
-  run_captain "$home" reconcile close sample-source-reconcile \
-    --evidence-file "$home/source-reconcile-evidence.txt" >/dev/null \
-    || fail "the annotated captured request did not authorize evidence-backed closure"
-  run_captain "$home" reconcile close sample-bare-reconcile \
-    --evidence-file "$home/source-reconcile-evidence.txt" >/dev/null \
-    || fail "the bare captured request did not authorize evidence-backed closure"
+  for reconcile_id in sample-source-reconcile sample-bare-reconcile; do
+    if run_captain "$home" reconcile close "$reconcile_id" \
+      --evidence-file "$home/source-reconcile-evidence.txt" > "$home/refused.out" 2> "$home/refused.err"; then
+      fail "a captured re-check request cleared an explicit owner hold"
+    fi
+    assert_grep 'only the owner may clear' "$home/refused.err" "owner-only reconciliation refusal was missing"
+    run_captain "$home" reconcile note "$reconcile_id" --note-file "$home/source-reconcile-evidence.txt" >/dev/null \
+      || fail "a captured re-check request could not record its evidence without clearing the owner hold"
+    show=$(tasks_in "$home" show "$reconcile_id" --full)
+    assert_contains "$show" 'held: yes' "a captured reconciliation note released the owner hold"
+  done
 
   # Replaying the same capture is a no-op, not a rejected different decision. A
   # run that could not close every answered key still reports nonzero.
@@ -1711,9 +1717,9 @@ test_reconcile_never_closes_through_the_keyed_answer_intake() {
     || fail "could not create the reconcile call"
   tasks_in "$home" add sample-reconcile-gated "Gated work" --repo sample >/dev/null \
     || fail "could not create the gated work item"
-  run_captain "$home" hold sample-reconcile-call --reason "is this still current?" >/dev/null \
+  run_captain "$home" hold sample-reconcile-call --owner owner --reason "is this still current?" >/dev/null \
     || fail "could not hold the reconcile call"
-  run_captain "$home" hold sample-reconcile-gated --reason "waiting on the captain" >/dev/null \
+  run_captain "$home" hold sample-reconcile-gated --owner owner --reason "waiting on the captain" >/dev/null \
     || fail "could not hold the gated work item"
 
   set +e
@@ -1765,7 +1771,7 @@ test_normal_answers_retire_pending_reconcile_requests() {
   home=$(make_home reconcile-normal-answer)
   for id in sample-direct-close sample-direct-release sample-keyed-close; do
     tasks_in "$home" add "$id" "Captain call $id" --repo sample >/dev/null
-    run_captain "$home" hold "$id" --reason "waiting for the captain" >/dev/null
+    run_captain "$home" hold "$id" --owner owner --reason "waiting for the captain" >/dev/null
   done
   request_reconciles "$home" board-src sample-direct-close sample-direct-release sample-keyed-close \
     || fail "could not create reconcile requests before normal answers"
@@ -1796,16 +1802,17 @@ test_normal_answers_retire_pending_reconcile_requests() {
   pass "normal answers and their replays retire reconcile requests"
 }
 
-# The two verification outcomes, and the honesty of the record each writes.
+# Imported untyped holds retain their historical evidence-close compatibility.
+# Typed owner holds instead require an owner answer, covered in T4.4 below.
 test_reconcile_closes_with_evidence_or_keeps_the_call_open() {
   local home show list rc out
   home=$(make_home reconcile-outcomes)
   tasks_in "$home" add sample-moot-call "Captain call: ship 0.1.37?" --repo sample >/dev/null
   tasks_in "$home" add sample-active-call "Captain call: which admission order?" --repo sample >/dev/null
   tasks_in "$home" add sample-mode-call "Captain call: verify replay mode?" --repo sample >/dev/null
-  run_captain "$home" hold sample-moot-call --reason "ship 0.1.37?" >/dev/null
-  run_captain "$home" hold sample-active-call --reason "which admission order?" >/dev/null
-  run_captain "$home" hold sample-mode-call --reason "verify replay mode?" >/dev/null
+  tasks_in "$home" hold sample-moot-call --kind captain --reason "ship 0.1.37?" >/dev/null
+  run_captain "$home" hold sample-active-call --owner owner --reason "which admission order?" >/dev/null
+  run_captain "$home" hold sample-mode-call --owner owner --reason "verify replay mode?" >/dev/null
   printf '0.1.38 was published on 2026-09-05, so the 0.1.37 question is moot.\n' > "$home/evidence.txt"
   printf 'Still open: nothing has shipped and the choice is unchanged.\n' > "$home/note.txt"
 
@@ -1910,11 +1917,11 @@ test_reconcile_outcomes_retry_partial_failures_once() {
   tasks_in "$home" add sample-reconcile-retire-retry "Retire retry" --repo sample >/dev/null
   tasks_in "$home" add sample-reconcile-close-retire "Close retire" --repo sample >/dev/null
   tasks_in "$home" add sample-answer-retire "Answer retire" --repo sample >/dev/null
-  run_captain "$home" hold sample-reconcile-close-retry --reason "verify close" >/dev/null
-  run_captain "$home" hold sample-reconcile-note-retry --reason "verify note" >/dev/null
-  run_captain "$home" hold sample-reconcile-retire-retry --reason "verify retire" >/dev/null
-  run_captain "$home" hold sample-reconcile-close-retire --reason "verify close retirement" >/dev/null
-  run_captain "$home" hold sample-answer-retire --reason "verify answer retirement" >/dev/null
+  tasks_in "$home" hold sample-reconcile-close-retry --kind captain --reason "verify close" >/dev/null
+  run_captain "$home" hold sample-reconcile-note-retry --owner owner --reason "verify note" >/dev/null
+  run_captain "$home" hold sample-reconcile-retire-retry --owner owner --reason "verify retire" >/dev/null
+  tasks_in "$home" hold sample-reconcile-close-retire --kind captain --reason "verify close retirement" >/dev/null
+  run_captain "$home" hold sample-answer-retire --owner owner --reason "verify answer retirement" >/dev/null
   request_reconciles "$home" board-src sample-reconcile-close-retry sample-reconcile-note-retry \
     sample-reconcile-retire-retry sample-reconcile-close-retire sample-answer-retire \
     || fail "could not create partial-retry requests"
@@ -2035,7 +2042,7 @@ test_unbound_source_closes_no_hold() {
   write_origin_meta "$home" "$id"
   printf 'done: deck ready\n' > "$home/state/$id.status"
   printf '# Unbound review\n\nOne captain choice remains.\n' > "$home/data/$id/report.md"
-  run_captain "$home" hold sample-only-call --title "Captain call: only choice" \
+  run_captain "$home" hold sample-only-call --owner owner --title "Captain call: only choice" \
     --reason "captain only choice pending" --repo sample --origin "$id" >/dev/null \
     || fail "could not register the unbound call"
 
@@ -2207,7 +2214,7 @@ test_board_answer_reaches_the_keyed_answer_intake() {
   sid=lavish-b0a4d0000000f1e2
   fm_test_track_procevent_home "$home" "$home/procevent-claims"
 
-  run_captain "$home" hold sample-board-call --title "Choose the sample board route" \
+  run_captain "$home" hold sample-board-call --owner owner --title "Choose the sample board route" \
     --reason "captain board route choice pending" --repo sample >/dev/null \
     || fail "could not register the board call"
 
@@ -2265,10 +2272,10 @@ test_chat_channel_feeds_the_same_keyed_answer_intake() {
   run_shim "$home" hold "$id" chat-choice \
     --title "Choose the sample chat option" --reason "captain chat choice pending" --repo sample >/dev/null \
     || fail "could not register the legacy chat row"
-  run_captain "$home" hold sample-chat-followup --title "Choose the chat follow-up" \
+  run_captain "$home" hold sample-chat-followup --owner owner --title "Choose the chat follow-up" \
     --reason "captain follow-up choice pending" --repo sample >/dev/null \
     || fail "could not register the task-id chat call"
-  run_captain "$home" hold sample-chat-reconcile --title "Reconcile from chat" \
+  run_captain "$home" hold sample-chat-reconcile --owner owner --title "Reconcile from chat" \
     --reason "captain chat reconcile pending" --repo sample >/dev/null \
     || fail "could not register the chat reconcile call"
   run_captain "$home" complete "$id" "$id-decision-chat-choice" sample-chat-followup \
@@ -2373,7 +2380,7 @@ test_origin_slug_validation_precedes_path_construction() {
   if run_captain "$home" verify "../escape" > "$home/escape-verify.out" 2> "$home/escape-verify.err"; then
     fail "verify accepted a path-escaping origin id"
   fi
-  if run_captain "$home" hold "bad id" --title "x" --reason "y" > "$home/bad-hold.out" 2> "$home/bad-hold.err"; then
+  if run_captain "$home" hold "bad id" --owner owner --title "x" --reason "y" > "$home/bad-hold.out" 2> "$home/bad-hold.err"; then
     fail "hold accepted an invalid task id"
   fi
   pass "completion and verification validate origins before constructing paths"
@@ -2403,11 +2410,11 @@ test_status_resolution_over_an_open_hold_is_signalled() {
   tasks_in "$home" add "$id" "Investigate sample routing" --kind scout --repo sample --start >/dev/null \
     || fail "could not create the investigation fixture"
   write_origin_meta "$home" "$id"
-  run_captain "$home" hold sample-route-call \
+  run_captain "$home" hold sample-route-call --owner owner \
     --title "Choose route: north or south" --reason "captain route choice pending" \
     --repo sample --origin "$id" >/dev/null \
     || fail "could not register the collapsed-identity captain call"
-  run_captain "$home" hold "$id-decision-access" \
+  run_captain "$home" hold "$id-decision-access" --owner owner \
     --title "Open or restricted sample access" --reason "captain access choice pending" \
     --repo sample --origin "$id" >/dev/null \
     || fail "could not register the legacy-identity captain call"
@@ -2468,16 +2475,16 @@ test_legitimate_holds_produce_no_divergence_signal() {
 
   # (1) The decision IS the deliverable: held for the captain, nothing routed,
   # no status line anywhere naming it.
-  run_captain "$home" hold sample-standalone-call \
+  run_captain "$home" hold sample-standalone-call --owner owner \
     --title "Adopt the sample naming convention" --reason "captain call with no routed work" \
     --repo sample >/dev/null || fail "could not register the deliverable-is-the-decision call"
   # (2) The verified transfer: still open structurally, closed on the status side
   # by the captain-held verb command_complete writes.
-  run_captain "$home" hold sample-transfer-call \
+  run_captain "$home" hold sample-transfer-call --owner owner \
     --title "Choose the sample retention window" --reason "captain retention choice pending" \
     --repo sample >/dev/null || fail "could not register the transferred call"
   # (4) An already answered call whose status line reads resolved.
-  run_captain "$home" hold sample-answered-call \
+  run_captain "$home" hold sample-answered-call --owner owner \
     --title "Choose the sample export format" --reason "captain export choice pending" \
     --repo sample >/dev/null || fail "could not register the answered call"
   answer="$home/answer.txt"
@@ -2499,7 +2506,7 @@ needs-decision [key=sample-plain-work]: worker question about the sample fixture
 resolved [key=sample-plain-work]: answered: go ahead
 EOF
   # (3) A still-open status decision whose structured twin is also still open.
-  run_captain "$home" hold sample-open-call \
+  run_captain "$home" hold sample-open-call --owner owner \
     --title "Choose the sample refresh cadence" --reason "captain cadence choice pending" \
     --repo sample >/dev/null || fail "could not register the still-open call"
 
@@ -2533,7 +2540,7 @@ test_teardown_never_closes_a_captain_held_task() {
   printf 'done: report complete\n' > "$home/state/$id.status"
   printf '# Sample attachment evidence\n\nThe captain must choose inline or by-reference attachments.\n' \
     > "$home/data/$id/report.md"
-  run_captain "$home" hold "$id" \
+  run_captain "$home" hold "$id" --owner owner \
     --reason "captain must choose inline or by-reference attachments" >/dev/null \
     || fail "could not hold the originating work item for the captain"
   run_captain "$home" complete "$id" "$id" >/dev/null \
@@ -2584,7 +2591,7 @@ test_teardown_never_closes_a_captain_held_task() {
   write_origin_meta "$home" "$forced"
   printf 'done: report complete\n' > "$home/state/$forced.status"
   printf '# Sample forced path\n\nOne captain choice remains.\n' > "$home/data/$forced/report.md"
-  run_captain "$home" hold "$forced" --reason "captain must choose the sample forced path" >/dev/null \
+  run_captain "$home" hold "$forced" --owner owner --reason "captain must choose the sample forced path" >/dev/null \
     || fail "could not hold the forced fixture for the captain"
   PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
     FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
@@ -2625,7 +2632,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   printf 'done: report complete\n' > "$home/state/$retained_id.status"
   printf '# Retained report\n\nThe captain must choose the follow-up.\n' \
     > "$home/data/$retained_id/report.md"
-  run_captain "$home" hold "$retained_id" --reason "captain must choose the report follow-up" \
+  run_captain "$home" hold "$retained_id" --owner owner --reason "captain must choose the report follow-up" \
     >/dev/null || fail "could not hold the retained report"
   run_captain "$home" complete "$retained_id" "$retained_id" >/dev/null \
     || fail "completion gate failed for the retained report"
@@ -2645,7 +2652,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   printf 'done: report complete\n' > "$home/state/$precedence_id.status"
   printf '# Retained report with pull request context\n' \
     > "$home/data/$precedence_id/report.md"
-  run_captain "$home" hold "$precedence_id" \
+  run_captain "$home" hold "$precedence_id" --owner owner \
     --reason "captain must choose the report follow-up" >/dev/null \
     || fail "could not hold the report precedence fixture"
   run_captain "$home" complete "$precedence_id" "$precedence_id" >/dev/null \
@@ -2668,7 +2675,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   rejected_pr="https://github.com/sample/sample/pull/22"
   tasks_in "$home" add "$rejected_id" "Decide whether $rejected_pr may merge" --kind ship \
     --repo sample --start >/dev/null || fail "could not create the rejected merge fixture"
-  run_captain "$home" hold "$rejected_id" --reason "captain merge approval pending" \
+  run_captain "$home" hold "$rejected_id" --owner owner --reason "captain merge approval pending" \
     >/dev/null || fail "could not hold the rejected merge"
   printf 'Do not merge this pull request.\n' > "$home/rejected-answer.txt"
   run_captain "$home" answer "$rejected_id" --decision-file "$home/rejected-answer.txt" \
@@ -2680,7 +2687,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   rejected_local_id=sample-rejected-local
   tasks_in "$home" add "$rejected_local_id" "Decide whether to land local main" --kind ship \
     --repo sample --start >/dev/null || fail "could not create the rejected local fixture"
-  run_captain "$home" hold "$rejected_local_id" --reason "captain local merge approval pending" \
+  run_captain "$home" hold "$rejected_local_id" --owner owner --reason "captain local merge approval pending" \
     >/dev/null || fail "could not hold the rejected local merge"
   printf 'Do not land this change locally.\n' > "$home/rejected-local-answer.txt"
   run_captain "$home" answer "$rejected_local_id" \
@@ -2696,7 +2703,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   tasks_in "$home" add "$report_question_id" \
     "Decide whether data/$report_question_id/report.md should be published" --kind ship \
     --repo sample --start >/dev/null || fail "could not create the report-path question fixture"
-  run_captain "$home" hold "$report_question_id" \
+  run_captain "$home" hold "$report_question_id" --owner owner \
     --reason "captain report publication decision pending" >/dev/null \
     || fail "could not hold the report-path question"
   printf 'Do not publish this report.\n' > "$home/report-question-answer.txt"
@@ -2721,7 +2728,7 @@ test_retained_row_artifacts_survive_captain_answers() {
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "pr=$approved_pr" "spawn_gen=fixture-$approved_id"
   printf 'done: PR %s merged\n' "$approved_pr" > "$home/state/$approved_id.status"
-  run_captain "$home" hold "$approved_id" --reason "captain merge approval pending" \
+  run_captain "$home" hold "$approved_id" --owner owner --reason "captain merge approval pending" \
     >/dev/null || fail "could not hold the approved merge"
   printf 'Merge the approved pull request.\n' > "$home/approved-answer.txt"
   run_captain "$home" answer "$approved_id" --release \
@@ -2748,7 +2755,7 @@ test_retained_row_artifacts_survive_captain_answers() {
     "project=$local_repo" "harness=codex" "kind=ship" "mode=local-only" \
     "spawn_gen=fixture-$local_id"
   printf 'done: local merge ready\n' > "$home/state/$local_id.status"
-  run_captain "$home" hold "$local_id" --reason "captain local merge approval pending" \
+  run_captain "$home" hold "$local_id" --owner owner --reason "captain local merge approval pending" \
     >/dev/null || fail "could not hold the released local merge"
   printf 'Land the approved change locally.\n' > "$home/local-answer.txt"
   run_captain "$home" answer "$local_id" --release \
@@ -2775,7 +2782,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   write_origin_meta "$home" "$released_id"
   printf 'done: report complete\n' > "$home/state/$released_id.status"
   printf '# Released report\n' > "$home/data/$released_id/report.md"
-  run_captain "$home" hold "$released_id" --reason "captain report release pending" \
+  run_captain "$home" hold "$released_id" --owner owner --reason "captain report release pending" \
     >/dev/null || fail "could not hold the released report"
   run_captain "$home" complete "$released_id" "$released_id" >/dev/null \
     || fail "completion gate failed for the released report"
@@ -2790,7 +2797,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   answered_id=sample-artifactless-captain-answer
   tasks_in "$home" add "$answered_id" "Choose the artifactless route" --kind captain \
     --repo sample --start >/dev/null || fail "could not create the artifactless captain call"
-  run_captain "$home" hold "$answered_id" --reason "captain route choice pending" \
+  run_captain "$home" hold "$answered_id" --owner owner --reason "captain route choice pending" \
     >/dev/null || fail "could not hold the artifactless captain call"
   printf 'Continue without a delivery artifact.\n' > "$home/artifactless-answer.txt"
   run_captain "$home" answer "$answered_id" --release \
@@ -2803,7 +2810,7 @@ test_retained_row_artifacts_survive_captain_answers() {
   tasks_in "$home" add "$decision_local_id" "Land the reviewed change" --kind ship \
     --repo sample --start >/dev/null \
     || fail "could not create the local-worded decision fixture"
-  run_captain "$home" hold "$decision_local_id" --reason "captain landing route pending" \
+  run_captain "$home" hold "$decision_local_id" --owner owner --reason "captain landing route pending" \
     >/dev/null || fail "could not hold the local-worded decision fixture"
   printf 'local main\n' > "$home/local-worded-answer.txt"
   run_captain "$home" answer "$decision_local_id" --release \
@@ -2880,7 +2887,7 @@ test_interrupted_cleanup_keeps_the_captain_call_recoverable() {
     "harness=codex" "kind=scout" "mode=scout" "spawn_gen=fixture-$id"
   printf 'done: report complete\n' > "$home/state/$id.status"
   printf '# Failed cleanup\n\nThe captain call remains open.\n' > "$home/data/$id/report.md"
-  run_captain "$home" hold "$id" --reason "captain must choose after cleanup retry" >/dev/null \
+  run_captain "$home" hold "$id" --owner owner --reason "captain must choose after cleanup retry" >/dev/null \
     || fail "could not hold the cleanup-failure fixture"
   run_captain "$home" complete "$id" "$id" >/dev/null \
     || fail "completion gate failed for the cleanup-failure fixture"
@@ -2939,7 +2946,7 @@ test_answer_before_cleanup_replay_preserves_the_retained_report() {
     "harness=codex" "kind=scout" "mode=scout" "spawn_gen=fixture-$id"
   printf 'done: report complete\n' > "$home/state/$id.status"
   printf '# Interrupted cleanup\n\nThe captain call remains open.\n' > "$home/data/$id/report.md"
-  run_captain "$home" hold "$id" --reason "captain must choose after interrupted cleanup" \
+  run_captain "$home" hold "$id" --owner owner --reason "captain must choose after interrupted cleanup" \
     >/dev/null || fail "could not hold the answer-before-replay fixture"
   run_captain "$home" complete "$id" "$id" >/dev/null \
     || fail "completion gate failed for the answer-before-replay fixture"
@@ -2993,7 +3000,7 @@ test_unusable_pending_close_record_names_its_reason() {
     "harness=codex" "kind=scout" "mode=scout" "spawn_gen=fixture-$id"
   printf 'done: report complete\n' > "$home/state/$id.status"
   printf '# Unusable pending close\n\nThe captain call remains open.\n' > "$home/data/$id/report.md"
-  run_captain "$home" hold "$id" --reason "captain must choose after interrupted cleanup" \
+  run_captain "$home" hold "$id" --owner owner --reason "captain must choose after interrupted cleanup" \
     >/dev/null || fail "could not hold the unusable pending-close fixture"
   run_captain "$home" complete "$id" "$id" >/dev/null \
     || fail "completion gate failed for the unusable pending-close fixture"
@@ -3054,7 +3061,7 @@ EOF
   printf '# Relocated interrupted cleanup\n\nThe captain call remains open.\n' > "$data/$id/report.md"
   PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$home/config" \
-    "$ROOT/bin/fm-captain-hold.sh" hold "$id" \
+    "$ROOT/bin/fm-captain-hold.sh" hold "$id" --owner owner \
     --reason "captain must choose after relocated interrupted cleanup" >/dev/null \
     || fail "could not hold the relocated answer-before-replay fixture"
   PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
@@ -3131,7 +3138,7 @@ EOF
   printf '# Relocated hold\n\nThe captain call remains open.\n' > "$data/$id/report.md"
   PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
     FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$home/config" \
-    "$ROOT/bin/fm-captain-hold.sh" hold "$id" \
+    "$ROOT/bin/fm-captain-hold.sh" hold "$id" --owner owner \
     --reason "captain must choose the relocated sample outcome" >/dev/null \
     || fail "could not hold the relocated work item"
   PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
@@ -3176,7 +3183,7 @@ test_merge_approval_releases_before_zero_done_retention() {
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "pr=$pr" "spawn_gen=fixture-$id"
   printf 'done: merge ready\n' > "$home/state/$id.status"
-  run_captain "$home" hold "$id" --reason "captain merge approval pending" >/dev/null \
+  run_captain "$home" hold "$id" --owner owner --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the zero-retention merge"
   printf 'Merge the approved change.\n' > "$home/merge-answer.txt"
   run_captain "$home" answer "$id" --release \
@@ -3217,7 +3224,7 @@ test_pr_merge_entrypoint_refuses_a_captain_held_task() {
     "window=firstmate:fm-$pr_id" "endpoint_task_id=$pr_id" "worktree=$wt" \
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "pr=$pr" "spawn_gen=fixture-$pr_id"
-  run_captain "$home" hold "$pr_id" --reason "captain merge approval pending" >/dev/null \
+  run_captain "$home" hold "$pr_id" --owner owner --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the PR entrypoint fixture"
 
   # Without the entrypoint guard, this run reaches gh and returns success even
@@ -3253,7 +3260,7 @@ test_local_merge_entrypoint_refuses_a_captain_held_task() {
     "window=firstmate:fm-$local_id" "endpoint_task_id=$local_id" "worktree=$local_wt" \
     "project=$local_repo" "harness=codex" "kind=ship" "mode=local-only" \
     "spawn_gen=fixture-$local_id"
-  run_captain "$home" hold "$local_id" --reason "captain local merge approval pending" \
+  run_captain "$home" hold "$local_id" --owner owner --reason "captain local merge approval pending" \
     >/dev/null || fail "could not hold the local entrypoint fixture"
   before=$(git -C "$local_repo" rev-parse main)
   local_merge_receipt "$local_repo" "$local_id" "$home/local.receipt"
@@ -3634,7 +3641,7 @@ test_merge_entrypoints_serialize_forced_teardown_before_task_reads() {
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "spawn_gen=fixture-$id"
   printf 'done: merge ready\n' > "$home/state/$id.status"
-  run_captain "$home" hold "$id" --reason "captain merge approval pending" >/dev/null \
+  run_captain "$home" hold "$id" --owner owner --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the PR teardown-race fixture"
   printf 'Merge the released pull request.\n' > "$home/race-answer.txt"
   run_captain "$home" answer "$id" --release --decision-file "$home/race-answer.txt" \
@@ -3711,7 +3718,7 @@ SH
     "project=$local_repo" "harness=codex" "kind=ship" "mode=local-only" \
     "spawn_gen=fixture-$local_id"
   printf 'done: local merge ready\n' > "$local_home/state/$local_id.status"
-  run_captain "$local_home" hold "$local_id" \
+  run_captain "$local_home" hold "$local_id" --owner owner \
     --reason "captain local merge approval pending" >/dev/null \
     || fail "could not hold the local teardown-race fixture"
   printf 'Land the released local change.\n' > "$local_home/race-answer.txt"
@@ -3802,7 +3809,7 @@ test_released_merge_passes_the_entrypoint_and_lands() {
     "project=$repo" "harness=codex" "kind=ship" "mode=no-mistakes" \
     "pr=$pr" "spawn_gen=fixture-$id"
   printf 'done: merge ready\n' > "$home/state/$id.status"
-  run_captain "$home" hold "$id" --reason "captain merge approval pending" >/dev/null \
+  run_captain "$home" hold "$id" --owner owner --reason "captain merge approval pending" >/dev/null \
     || fail "could not hold the released merge fixture"
   printf 'Merge the approved pull request.\n' > "$home/merge-answer.txt"
   run_captain "$home" answer "$id" --release \
@@ -3839,7 +3846,7 @@ test_teardown_refuses_a_ship_when_the_captain_hold_cannot_be_read() {
     "project=$home/projects/sample" "harness=codex" "kind=ship" "mode=direct-PR" \
     "spawn_gen=fixture-$id"
   printf 'done: PR https://github.com/sample/sample/pull/7\n' > "$home/state/$id.status"
-  run_captain "$home" hold "$id" --reason "captain must approve the sample change" >/dev/null \
+  run_captain "$home" hold "$id" --owner owner --reason "captain must approve the sample change" >/dev/null \
     || fail "could not hold the ship fixture for the captain"
   cat > "$home/fakebin/tasks-axi" <<'SH'
 #!/usr/bin/env bash
@@ -3895,7 +3902,7 @@ PM
 
   # Without this the case would pass on any decode path at all, including the
   # one this regression exists to catch.
-  probe=$(printf '%s' '"probe"' | PERL5LIB="$shim" PERL5OPT=-MFmNoNonrefDefault \
+  probe=$(printf '%s' '"probe"' | PERL5LIB="$shim" PERL5OPT="${PERL5OPT:-} -MFmNoNonrefDefault" \
     perl -MJSON::PP -e 'local $/; eval { decode_json(<STDIN>) };
       print $@ ? "rejects" : "accepts";')
   [ "$probe" = rejects ] \
@@ -3905,8 +3912,8 @@ PM
   tasks_in "$home" add "$id" "Work carrying a body" --kind ship --repo sample \
     --body 'First line of the plan.' >/dev/null \
     || fail "could not create the task carrying a body"
-  PERL5LIB="$shim" PERL5OPT=-MFmNoNonrefDefault \
-    run_captain "$home" hold "$id" --reason "captain go needed" >/dev/null \
+  PERL5LIB="$shim" PERL5OPT="${PERL5OPT:-} -MFmNoNonrefDefault" \
+    run_captain "$home" hold "$id" --owner owner --reason "captain go needed" >/dev/null \
     || fail "a captain hold failed where allow_nonref is not on by default"
   show=$(tasks_in "$home" show "$id" --full) || fail "the held row disappeared"
   assert_contains "$show" "hold_kind: captain" "the hold lost its captain kind"
@@ -3922,11 +3929,11 @@ PM
   printf 'done: report complete\n' > "$home/state/$scout.status"
   printf '# Sample body decode\n\nOne captain choice remains.\n' \
     > "$home/data/$scout/report.md"
-  run_captain "$home" hold "$scout" --reason "captain must choose" >/dev/null \
+  run_captain "$home" hold "$scout" --owner owner --reason "captain must choose" >/dev/null \
     || fail "could not hold the investigation for the captain"
   run_captain "$home" complete "$scout" "$scout" >/dev/null \
     || fail "the completion gate failed with the origin as its own captain call"
-  PERL5LIB="$shim" PERL5OPT=-MFmNoNonrefDefault \
+  PERL5LIB="$shim" PERL5OPT="${PERL5OPT:-} -MFmNoNonrefDefault" \
     run_teardown "$home" "$scout" > "$home/nonref.out" 2> "$home/nonref.err" \
     || fail "cleanup of a captain-held row failed where allow_nonref is not on by default: $(cat "$home/nonref.err")"
   show=$(tasks_in "$home" show "$scout" --full) || fail "the retained row disappeared"
@@ -3960,7 +3967,7 @@ retain_row_with_body() {  # <home> <id> <body>
   printf '# Sample body bytes\n\nOne captain choice remains.\n' > "$home/data/$id/report.md"
   tasks_in "$home" update "$id" --body "$body" >/dev/null \
     || fail "could not give $id a body carrying non-ASCII characters"
-  run_captain "$home" hold "$id" --reason "captain must choose" >/dev/null \
+  run_captain "$home" hold "$id" --owner owner --reason "captain must choose" >/dev/null \
     || fail "could not hold $id for the captain"
   run_captain "$home" complete "$id" "$id" >/dev/null \
     || fail "the completion gate failed for $id"
@@ -3999,6 +4006,319 @@ test_retained_body_keeps_its_utf8_bytes() {
 
   pass "cleanup preserves every byte of a retained body's non-ASCII characters"
 }
+
+hold_clock_home() {
+  local home
+  home=$(make_home "$1")
+  # Real tasks-axi; only external forge calls are recorded, never executed.
+  cat > "$home/fakebin/gh-axi" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FM_HOME/forge-actions"
+exit 97
+SH
+  chmod +x "$home/fakebin/gh-axi"
+  printf '%s\n' "$home"
+}
+
+hold_clock_now() { # <home> <UTC clock> <command...>
+  local home=$1 now=$2
+  shift 2
+  FM_CAPTAIN_HOLD_NOW="$now" run_captain "$home" "$@"
+}
+
+test_t41_self_gate_clock() {
+  local home show
+  home=$(hold_clock_home clock-self)
+  if hold_clock_now "$home" 2026-12-02T12:00:00Z hold no-gate --owner self \
+    --title 'Synthetic review' --reason 'Review pending' --next-check 2026-12-02T13:00:00Z \
+    > "$home/bad.out" 2> "$home/bad.err"; then fail 'T4.1 missing gate accepted'; fi
+  if tasks_in "$home" show no-gate >/dev/null 2>&1; then fail 'T4.1 invalid hold created a task'; fi
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold synthetic-review --owner self \
+    --title 'Synthetic review' --reason 'Review pending' --gate 'unresolved review thread on synthetic PR' \
+    --gate-evidence 'thread alpha observed open at noon' --next-check 2026-12-02T13:00:00Z >/dev/null \
+    || fail 'T4.1 concrete failing gate rejected'
+  hold_clock_now "$home" 2026-12-02T12:10:00Z review synthetic-review --gate-state failing \
+    --evidence 'thread alpha still open' --next-check 2026-12-02T14:00:00Z >/dev/null \
+    || fail 'T4.1 failing gate renewal rejected'
+  hold_clock_now "$home" 2026-12-02T13:00:00Z scan > "$home/early.out" || fail 'T4.1 early scan failed'
+  [ ! -s "$home/early.out" ] || fail 'T4.1 renewed gate lapsed at its old deadline'
+  hold_clock_now "$home" 2026-12-02T13:10:00Z review synthetic-review --gate-state cleared \
+    --evidence 'thread alpha observed resolved' > "$home/clear.out" || fail 'T4.1 clear gate refused'
+  show=$(tasks_in "$home" show synthetic-review --full)
+  assert_contains "$show" 'held: no' 'T4.1 resolved thread left self hold active'
+  assert_contains "$show" 'state: queued' 'T4.1 lapse executed or completed work'
+  assert_grep 'no permission granted' "$home/state/.wake-queue" 'T4.1 lapse omitted authority re-evaluation'
+  # An unestablished gate at its next-check also lapses, without execution.
+  hold_clock_now "$home" 2026-12-02T14:00:00Z hold synthetic-review --owner self \
+    --reason 'Recheck review' --gate 'unresolved review thread' --gate-evidence 'new thread beta open' \
+    --next-check 2026-12-02T15:00:00Z >/dev/null || fail 'T4.1 rehold failed'
+  hold_clock_now "$home" 2026-12-02T15:00:00Z scan > "$home/lapse.out" || fail 'T4.1 due scan failed'
+  assert_grep 'self gate cleared or unknown' "$home/lapse.out" 'T4.1 unestablished gate failed to lapse'
+  # Fail the actual unhold after its pending-lapse record has been saved.
+  # The next real scan must recover instead of silently skipping that record.
+  hold_clock_now "$home" 2026-12-02T16:00:00Z hold synthetic-retry --owner self \
+    --title 'Retry gate' --reason 'Review waits' --gate 'open thread' --gate-evidence 'observed open' \
+    --next-check 2026-12-02T17:00:00Z >/dev/null || fail 'T4.1 retry hold failed'
+  cat > "$home/fakebin/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = unhold ] && [ ! -f "$FM_HOME/unhold-failed" ]; then
+  : > "$FM_HOME/unhold-failed"
+  exit 91
+fi
+exec "$REAL_TASKS_AXI" "$@"
+SH
+  chmod +x "$home/fakebin/tasks-axi"
+  if hold_clock_now "$home" 2026-12-02T17:00:00Z review synthetic-retry --gate-state cleared \
+    --evidence 'thread resolved' > "$home/retry.out" 2> "$home/retry.err"; then
+    fail 'T4.1 forced unhold failure reported success'
+  fi
+  assert_contains "$(tasks_in "$home" show synthetic-retry --full)" 'held: yes' 'T4.1 bad control did not fail unhold'
+  [ "$(run_captain "$home" pending)" = 1 ] || fail 'T4.1 interrupted lapse lost supervision'
+  hold_clock_now "$home" 2026-12-02T17:01:00Z scan > "$home/recovery.out" || fail 'T4.1 lapse recovery failed'
+  assert_contains "$(tasks_in "$home" show synthetic-retry --full)" 'held: no' 'T4.1 interrupted lapse remained held'
+  [ "$(run_captain "$home" pending)" = 0 ] || fail 'T4.1 recovered lapse remained pending'
+  [ ! -e "$home/forge-actions" ] || fail 'T4.1 lapse executed a forge action'
+  pass 'T4.1 self gates renew, clear or lapse; missing gate rejected; no action granted'
+}
+
+test_t42_worker_question_and_quiet_window() {
+  local home show rc=0
+  home=$(hold_clock_home clock-worker)
+  printf '# Questions\n\nManual choice: keep this spacing?  \n\n' > "$home/manual-prefix.txt"
+  cp "$home/manual-prefix.txt" "$home/data/captain-questions.md"
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold synthetic-cutover --owner owner \
+    --title 'Synthetic worker cutover' --reason 'Approve the synthetic disk switch?' \
+    --origin directly-driven-worker --scope 'worker disk switch' --cost-per-hour 'one worker hour' \
+    --next-check 2026-12-02T12:05:00Z --quiet-until 2026-12-02T13:00:00Z > "$home/ask.out" \
+    || fail 'T4.2 directly driven approval was not recorded'
+  assert_grep '### Decision: synthetic-cutover' "$home/ask.out" 'T4.2 initial ask is not standalone'
+  assert_grep 'Waiting: worker disk switch. Cost per hour: one worker hour.' "$home/ask.out" 'T4.2 impact missing'
+  assert_grep 'Source worker: directly-driven-worker' "$home/data/captain-questions.md" 'T4.2 source worker missing'
+  hold_clock_now "$home" 2026-12-02T12:01:00Z hold synthetic-cutover --owner owner \
+    --reason 'Approve the synthetic disk switch?' --origin directly-driven-worker \
+    --quiet-until 2026-12-02T13:00:00Z > "$home/retry.out" || fail 'T4.2 retry failed'
+  assert_no_grep '### Decision:' "$home/retry.out" 'T4.2 retry duplicated initial question'
+  [ "$(grep -c '<!-- hold:synthetic-cutover -->' "$home/data/captain-questions.md")" -eq 1 ] \
+    || fail 'T4.2 projection duplicated question'
+  head -c "$(wc -c < "$home/manual-prefix.txt")" "$home/data/captain-questions.md" > "$home/observed-prefix.txt"
+  cmp -s "$home/manual-prefix.txt" "$home/observed-prefix.txt" || fail 'T4.2 projection changed manual question bytes'
+  hold_clock_now "$home" 2026-12-02T12:30:00Z scan > "$home/quiet.out" || fail 'T4.2 quiet scan failed'
+  [ ! -s "$home/quiet.out" ] && [ ! -s "$home/state/.wake-queue" ] \
+    || fail 'T4.2 known-bad quiet-window reminder escaped'
+  PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-12-02T12:30:00Z \
+    "$ROOT/bin/fm-fleet-snapshot.sh" --json > "$home/quiet-snapshot.json" || fail 'T4.2 quiet snapshot failed'
+  jq -e '.backlog.records[] | select(.id == "synthetic-cutover") | .hold_bucket == "dated" and .captain_actionable == false' \
+    "$home/quiet-snapshot.json" >/dev/null || fail 'T4.2 board ignored an hour-level quiet window'
+  PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_SNAPSHOT_NOW=2026-12-02T13:00:00Z \
+    "$ROOT/bin/fm-fleet-snapshot.sh" --json > "$home/due-snapshot.json" || fail 'T4.2 due snapshot failed'
+  jq -e '.backlog.records[] | select(.id == "synthetic-cutover") | .hold_bucket == "live" and .captain_actionable == true' \
+    "$home/due-snapshot.json" >/dev/null || fail 'T4.2 board did not reopen at the exact quiet deadline'
+  # shellcheck disable=SC2016 # Expressions belong to the child Bash.
+  FM_HOME="$home" FM_DATA_OVERRIDE="$home/data" "$BASH" -c '
+    . "$1/bin/fm-supervision-lib.sh"
+    fm_supervision_status "$2/state"
+    [ "$FM_SUP_HOLDS" = 1 ] && [ "$FM_SUP_NEEDED" = true ]
+  ' _ "$ROOT" "$home" || fail 'T4.2 endpoint-free hold lost supervision'
+  # Exercise the real watcher entrypoint. No task endpoint is needed: the
+  # authoritative backlog clock survives a directly driven worker's absence.
+  PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
+    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
+    FM_CAPTAIN_HOLD_NOW=2026-12-02T13:00:00Z FM_POLL=1 FM_HOLD_SCAN_SECS=0 FM_HEARTBEAT=999999 \
+    "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 15 > "$home/watch.out" 2> "$home/watch.err" || rc=$?
+  [ "$rc" -eq 0 ] || fail "T4.2 watcher failed: $rc $(cat "$home/watch.err")"
+  assert_grep 'owner decision due' "$home/watch.out" 'T4.2 quiet window opening did not re-ask'
+  [ "$(wc -l < "$home/state/.wake-queue" | tr -d ' ')" -eq 1 ] || fail 'T4.2 reminder was not exactly one wake'
+  show=$(tasks_in "$home" show synthetic-cutover --full)
+  assert_contains "$show" 'held: yes' 'T4.2 quiet window cleared approval'
+  [ ! -e "$home/forge-actions" ] || fail 'T4.2 re-ask executed an action'
+  pass 'T4.2 worker approval asks once standalone; quiet-window control rejected; real watcher re-asks'
+}
+
+test_t43_owner_contract_refusals() {
+  local home legacy_id
+  home=$(hold_clock_home clock-invalid)
+  if run_captain "$home" hold no-owner --title 'Missing owner' --reason 'Choose a path?' \
+    > "$home/no-owner.out" 2> "$home/no-owner.err"; then fail 'T4.3 missing owner accepted'; fi
+  if run_captain "$home" hold auto-clear --owner owner --title 'Auto-clear owner' --reason 'Choose?' --auto-clear \
+    > "$home/auto.out" 2> "$home/auto.err"; then fail 'T4.3 owner auto-clear accepted'; fi
+  if tasks_in "$home" show no-owner >/dev/null 2>&1 || tasks_in "$home" show auto-clear >/dev/null 2>&1; then
+    fail 'T4.3 rejected hold mutated the backlog'
+  fi
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold synthetic-deferral --owner owner \
+    --title 'Deferred question' --reason 'Approve a later switch?' --until 2026-12-03 >/dev/null \
+    || fail 'T4.3 owner quiet date rejected'
+  hold_clock_now "$home" 2026-12-04T12:00:00Z scan >/dev/null || fail 'T4.3 overdue owner scan failed'
+  assert_contains "$(tasks_in "$home" show synthetic-deferral --full)" 'held: yes' 'T4.3 date auto-cleared owner'
+  # Synthetic original-message source is generated in this temporary home.
+  python3 - "$home" "$ROOT" <<'PYAUTH'
+import json, pathlib, subprocess, sys
+home, root = map(pathlib.Path, sys.argv[1:])
+source = home / 'invented-owner.jsonl'
+words = 'Wait for my inspection before switching the synthetic disk.'
+source.write_text(json.dumps({'type':'user', 'origin':{'kind':'human'}, 'uuid':'invented-hold-source',
+    'timestamp':'2026-12-02T11:00:00Z', 'message':{'content':words}})+'\n')
+proposal = {'id':'disk-inspection', 'quote':words, 'source':{'transcript':str(source),'line':1,'kind':'chat'},
+    'scope':{'project':['synthetic'],'people':['worker'],'prs':['synthetic-1'],'branches':['switch']},
+    'action':'disk-switch', 'owner':'firstmate', 'effect':'withhold', 'condition':'owner inspection',
+    'end':{'kind':'standing'}}
+path = home / 'authority-proposal.json'; path.write_text(json.dumps(proposal))
+cli = [str(root/'bin/fm-owner-authority.py'),'--data',str(home/'data')]
+subprocess.run([*cli,'record','--input',str(path)], check=True, stdout=subprocess.DEVNULL)
+observed = json.loads(subprocess.check_output([*cli,'validate']))
+assert len(source.read_text().splitlines()) == observed['records'] == 1
+query = {'action':'disk-switch', 'scope':{'project':'synthetic','people':'worker','prs':'synthetic-1','branches':'switch'}}
+(home/'authority-query.json').write_text(json.dumps(query))
+query['scope']['branches'] = 'unrelated'
+(home/'wrong-query.json').write_text(json.dumps(query))
+print('authority_source_rows=1 observed_authority_records='+str(observed['records']))
+PYAUTH
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold attributed-owner --owner owner \
+    --title 'Attributed inspection' --reason 'Approve disk switch?' \
+    --authority-id disk-inspection --authority-query "$home/authority-query.json" >/dev/null \
+    || fail 'T4.3 valid WP3 hold evidence refused'
+  assert_contains "$(tasks_in "$home" show attributed-owner --full)" 'owner-authority.json#disk-inspection' \
+    'T4.3 attributed hold lost its evidence anchor'
+  if hold_clock_now "$home" 2026-12-02T12:00:00Z hold wrong-attribution --owner owner \
+    --title 'Wrong attribution' --reason 'Approve?' --authority-id disk-inspection \
+    --authority-query "$home/wrong-query.json" > "$home/wrong.out" 2> "$home/wrong.err"; then
+    fail 'T4.3 unrelated WP3 source justified a hold'
+  fi
+  if tasks_in "$home" show wrong-attribution >/dev/null 2>&1; then fail 'T4.3 invalid WP3 evidence mutated backlog'; fi
+  local bad_home
+  bad_home=$(make_home clock-bad-config)
+  mv "$bad_home/.tasks.toml" "$bad_home/saved.toml"
+  mkdir "$bad_home/.tasks.toml"
+  if run_captain "$bad_home" scan > "$bad_home/bad-config.out" 2> "$bad_home/bad-config.err"; then
+    fail 'T4.3 invalid backend treated as no timed holds'
+  fi
+  if run_captain "$bad_home" pending > "$bad_home/pending.out" 2> "$bad_home/pending.err"; then
+    fail 'T4.3 unreadable backend let supervision stop'
+  fi
+  legacy_id=$(PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" \
+    FM_DATA_OVERRIDE="$home/data" FM_CONFIG_OVERRIDE="$home/config" \
+    "$ROOT/bin/fm-decision-hold.sh" hold synthetic-origin gate --title 'Legacy approval' --reason 'Approve?' \
+    2> "$home/legacy-question.txt") || fail 'T4.3 legacy hold failed'
+  [ "$legacy_id" = synthetic-origin-decision-gate ] || fail 'T4.3 legacy identity stdout changed'
+  assert_grep '### Decision: synthetic-origin-decision-gate' "$home/legacy-question.txt" 'T4.3 legacy question was lost'
+  pass 'T4.3 explicit owner mandatory; auto-clear refused; WP3 attribution scoped; date never releases approval'
+}
+
+test_t44_owner_deadline_disposition() {
+  local home show seq generation
+  home=$(hold_clock_home clock-owner)
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold synthetic-approval --owner owner \
+    --title 'Synthetic approval' --reason 'Approve the synthetic deployment?' \
+    --scope 'synthetic deployment' --cost-per-hour 'one idle slot' --next-check 2026-12-02T13:00:00Z >/dev/null \
+    || fail 'T4.4 owner hold rejected'
+  if hold_clock_now "$home" 2026-12-02T13:00:00Z review synthetic-approval --gate-state cleared \
+    --evidence 'elapsed time is not owner approval' > "$home/bad.out" 2> "$home/bad.err"; then
+    fail 'T4.4 owner auto-release through gate review accepted'
+  fi
+  hold_clock_now "$home" 2026-12-02T13:00:00Z scan > "$home/due.out" || fail 'T4.4 due scan failed'
+  hold_clock_now "$home" 2026-12-02T13:01:00Z scan > "$home/repeat.out" || fail 'T4.4 repeat scan failed'
+  [ ! -s "$home/repeat.out" ] || fail 'T4.4 repeated within reminder interval'
+  assert_grep 'owner decision due' "$home/due.out" 'T4.4 no re-ask at owner deadline'
+  show=$(tasks_in "$home" show synthetic-approval --full)
+  assert_contains "$show" 'held: yes' 'T4.4 owner deadline cleared hold'
+  assert_contains "$show" 'state: queued' 'T4.4 owner deadline started work'
+  # The reminder is an actionable WP1 row and cannot be acknowledged silently.
+  PATH="$home/fakebin:$PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
+    "$ROOT/bin/fm-wake-drain.sh" > "$home/drain.out" 2> "$home/drain.err" || fail 'T4.4 drain failed'
+  seq=$(awk -F '\t' 'NR==1 {print $2}' "$home/state/.wake-queue")
+  generation=$(sed -n 's/^[^:]*:[^:]*:\(.*\)$/\1/p' "$home/state/.watcher-down")
+  if FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" --ack-through "$seq" \
+    --recovery-generation "$generation" > "$home/ack.out" 2> "$home/ack.err"; then
+    fail 'T4.4 owner reminder acknowledged without outcome'
+  fi
+  FM_HOME="$home" "$ROOT/bin/fm-wake-outcome.sh" record --sequence "$seq" --disposition waiting \
+    --detail 'Owner approval still pending; standalone re-ask delivered' --owner owner \
+    --next-check "$(( $(date +%s) + 3600 ))" --tracking 'backlog:synthetic-approval' >/dev/null \
+    || fail 'T4.4 tracked owner wait rejected'
+  FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" --ack-through "$seq" \
+    --recovery-generation "$generation" >/dev/null || fail 'T4.4 disposed reminder not acknowledged'
+  request_reconciles "$home" owner-board synthetic-approval || fail 'T4.4 board request failed'
+  printf 'The synthetic prerequisite cleared.\n' > "$home/observed.txt"
+  if run_captain "$home" reconcile close synthetic-approval --evidence-file "$home/observed.txt" \
+    > "$home/reconcile.out" 2> "$home/reconcile.err"; then
+    fail 'T4.4 evidence-only reconciliation cleared owner hold'
+  fi
+  assert_grep 'only the owner may clear' "$home/reconcile.err" 'T4.4 owner-only reconciliation refusal missing'
+  # Corrupt actual saved state: invalid policy must never become the legacy
+  # evidence-close path merely because extracting its owner failed.
+  tasks_in "$home" show synthetic-approval --full | python3 -c '
+import json,pathlib,sys
+home=pathlib.Path(sys.argv[1]); shown=sys.stdin.read()
+body=json.loads(next(row[len("  body: "):] for row in shown.splitlines() if row.startswith("  body: ")))
+(home/"valid-body.txt").write_text(body)
+lines=body.splitlines()
+for i,line in enumerate(lines):
+    if line.startswith("Hold policy: "):
+        record=json.loads(line[len("Hold policy: "):]); record["status"]="lapsed"
+        lines[i]="Hold policy: "+json.dumps(record)
+(home/"bad-policy.txt").write_text("\n".join(lines))
+' "$home" || fail 'T4.4 could not capture policy corruption control'
+  tasks_in "$home" update synthetic-approval --body-file "$home/bad-policy.txt" >/dev/null \
+    || fail 'T4.4 corrupt policy fixture failed'
+  if run_captain "$home" reconcile close synthetic-approval --evidence-file "$home/observed.txt" \
+    > "$home/corrupt.out" 2> "$home/corrupt.err"; then
+    fail 'T4.4 invalid owner policy fell back to legacy clear'
+  fi
+  assert_grep 'invalid hold policy' "$home/corrupt.err" 'T4.4 policy failure was masked as legacy absence'
+  tasks_in "$home" update synthetic-approval --body-file "$home/valid-body.txt" >/dev/null \
+    || fail 'T4.4 could not restore policy fixture'
+  run_captain "$home" reconcile note synthetic-approval --note-file "$home/observed.txt" >/dev/null \
+    || fail 'T4.4 owner reconciliation could not retain its finding'
+  assert_contains "$(tasks_in "$home" show synthetic-approval --full)" 'held: yes' 'T4.4 reconciliation cleared owner'
+  [ ! -e "$home/forge-actions" ] || fail 'T4.4 clock executed an action'
+  printf 'Approve this synthetic deployment.\n' > "$home/answer.txt"
+  run_captain "$home" answer synthetic-approval --decision-file "$home/answer.txt" --release >/dev/null \
+    || fail 'T4.4 explicit owner release failed'
+  assert_no_grep '<!-- hold:synthetic-approval -->' "$home/data/captain-questions.md" 'T4.4 answered question remained live'
+  pass 'T4.4 owner clock re-asks without action; auto-release control refused; WP1 requires disposition'
+}
+
+test_hold_clock_cases() {
+  local source=${FM_HOLD_CLOCK_SOURCE:-$ROOT/tests/fixtures/hold-clock.json}
+  local evidence=${FM_HOLD_CLOCK_EVIDENCE_DIR:-$TMP_ROOT/clock-evidence} id cases=0 controls=0
+  mkdir -p "$evidence"
+  cp "$source" "$evidence/source.json"
+  if ! python3 - "$source" > "$evidence/inventory.txt" <<'PYCOUNTS'
+import json,sys
+s=json.load(open(sys.argv[1]))
+assert s['source_counts']=={'cases':4,'known_bad_controls':4}, 'source count mismatch'
+assert [r['id'] for r in s['cases']]==['T4.1','T4.2','T4.3','T4.4'], 'case inventory mismatch'
+assert all(r['known_bad'] for r in s['cases']), 'missing known-bad control'
+for row in s['cases']:
+    print(row['id'])
+PYCOUNTS
+  then fail 'hold clock source validator rejected inventory'; fi
+  while IFS= read -r id; do
+    case "$id" in
+      T4.1) test_t41_self_gate_clock ;;
+      T4.2) test_t42_worker_question_and_quiet_window ;;
+      T4.3) test_t43_owner_contract_refusals ;;
+      T4.4) test_t44_owner_deadline_disposition ;;
+      *) fail "unknown hold clock case: $id" ;;
+    esac
+    cases=$((cases + 1)); controls=$((controls + 1))
+  done < "$evidence/inventory.txt"
+  printf 'source_cases=4 observed_cases=%s source_known_bad_controls=4 observed_rejected_controls=%s\n' \
+    "$cases" "$controls" | tee "$evidence/counts.txt"
+  python3 - "$source" "$evidence/bad-source.json" <<'PYBAD'
+import json,sys
+s=json.load(open(sys.argv[1])); s['source_counts']['cases'] += 1
+json.dump(s,open(sys.argv[2],'w'))
+PYBAD
+  if FM_HOLD_CLOCK_SOURCE="$evidence/bad-source.json" FM_HOLD_CLOCK_EVIDENCE_DIR="$evidence/rejected" \
+    FM_HOLD_CLOCK_ONLY=1 "$BASH" "$ROOT/tests/fm-captain-hold-lifecycle.test.sh" \
+    > "$evidence/bad-source.out" 2> "$evidence/bad-source.err"; then
+    fail 'known-bad source counts accepted'
+  fi
+  assert_grep 'source count mismatch' "$evidence/bad-source.err" 'bad source failed outside its validator'
+}
+
+test_hold_clock_cases
+[ "${FM_HOLD_CLOCK_ONLY:-0}" != 1 ] || exit 0
 
 test_uninventoried_report_decision_refuses_completion
 test_hold_decodes_a_bare_scalar_body_without_the_nonref_default

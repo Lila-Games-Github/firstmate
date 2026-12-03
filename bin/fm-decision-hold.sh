@@ -11,6 +11,8 @@
 #   id <origin> <key>                      -> prints the legacy <origin>-decision-<key> identity
 #   hold <origin> <key> --title --reason [--repo]
 #                                          -> hold <origin>-decision-<key> --origin <origin> ...
+#                                             stdout remains the identity; any initial question
+#                                             is mirrored to stderr and captain-questions.md
 #   complete <origin> (--none | <key>...)  -> complete <origin> (--none | <origin>-decision-<key>...)
 #   verify <origin>                        -> verify <origin>
 #   resolve <origin> <key> --decision-file <f> --routed-to <id>...
@@ -209,11 +211,15 @@ command_close() {  # <origin> <key> <flag-args...>
 }
 
 command_hold() {
-  local origin=${1:-} key=${2:-} id
+  local origin=${1:-} key=${2:-} id output
   [ "$#" -ge 2 ] || { usage >&2; exit 2; }
   id=$(compose "$origin" "$key")
   shift 2
-  exec "$CAPTAIN_HOLD" hold "$id" --origin "$origin" "$@"
+  output=$("$CAPTAIN_HOLD" hold "$id" --owner owner --origin "$origin" "$@") || return $?
+  if [ "$output" != "$id" ]; then
+    printf '%s\n' "$output" | sed '$d' >&2
+  fi
+  printf '%s\n' "$id"
 }
 
 case "${1:-}" in

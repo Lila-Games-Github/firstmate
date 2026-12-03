@@ -33,7 +33,8 @@
 #     hold reason or body prose is ever matched. The buckets are total and
 #     mutually exclusive, so every captain hold lands in exactly one and none
 #     can fall through: "blocked" when any blocker is unresolved, else "dated"
-#     when hold_until is still in the future, else "aged" when an undated hold
+#     when hold_until or the structured policy quiet window is still in the future,
+#     else "aged" when an undated hold
 #     is at least FM_SNAPSHOT_UNDATED_HOLD_AGE_DAYS old (default 14; legacy
 #     unstamped holds fall back to `since`), else "live". A non-captain or Done
 #     row carries null.
@@ -536,13 +537,19 @@ backlog_json() {  # [<backlog-path>] - defaults to this home's $BACKLOG
     | .records |= map(
         if (.body_lines | length) > 0 then
           .hold_set = cap(.body_lines[0]; "^Captain hold set:[[:space:]]*(?<v>[0-9]{4}-[0-9]{2}-[0-9]{2}(?:T[0-9]{2}:[0-9]{2}:[0-9]{2}Z)?)$")
+          | .hold_policy = ([.body_lines[] | select(startswith("Hold policy: "))
+              | ltrimstr("Hold policy: ") | fromjson?][0] // null)
+          | if .hold_kind == "captain" and .hold_policy.owner == "owner"
+               and (.hold_policy.quiet_until // 0) > 0
+            then .hold_until = (.hold_policy.quiet_until | strftime("%Y-%m-%d"))
+            else . end
           | .local_note = (.local_note
               // (if any(.body_lines[];
                     test("^Resolution recorded by fm-(captain|decision)-hold\\.$"))
                   then null
                   else cap(.body_lines[-1]; "^(?<v>local main)$")
                   end))
-          | .body_excerpt = ((.body_lines | join(" "))[:240])
+          | .body_excerpt = ((.body_lines | map(select(startswith("Hold policy: ") | not)) | join(" "))[:240])
         else . end)
     | .records as $records
     | (reduce ($records[] | select(.structured)) as $record ({};
@@ -566,6 +573,7 @@ backlog_json() {  # [<backlog-path>] - defaults to this home's $BACKLOG
           | .hold_bucket =
               (if .hold_kind != "captain" or .hold_reason == null or .state == "done" then null
                elif (.unresolved_blocker_ids | length) > 0 then "blocked"
+               elif .hold_policy.owner == "owner" and (.hold_policy.quiet_until // 0) > ($now | fromdateiso8601) then "dated"
                elif .hold_until != null and .hold_until > $today then "dated"
                elif .hold_until == null and .hold_age_days != null
                     and .hold_age_days >= $age_days then "aged"
