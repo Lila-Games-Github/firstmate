@@ -293,7 +293,13 @@ test_run_clear_and_compact_reemit() {
     expect_code 0 "$status" "run wrapper $source"
     assert_contains "$out" "$REEMIT_BANNER$root" "$source did not re-emit the digest"
     assert_contains "$out" "are NOT repeated" "$source did not report the skipped startup sweeps"
-    assert_contains "$out" "Queued wakes ARE still drained" "$source did not preserve the wake-queue drain"
+    if [ "$source" = clear ]; then
+      assert_contains "$out" "Queued wakes ARE still drained" "clear lost wake drain"
+    else
+      assert_contains "$out" 'CURRENT HOLDS (read-only)' "compact lost current holds"
+      assert_not_contains "$out" 'WAKE QUEUE' "compact drained the wake queue"
+      [ "$(printf '%s\n' "$out" | grep -c '^WORKING_RULES_REVISION=')" -eq 1 ] || fail "compact repeated sheet"
+    fi
     assert_not_contains "$out" "FIRSTMATE_OP" "a $source open also emitted the nudge instruction"
   done
   pass "run wrapper: clear and compact re-emit the digest without repeating startup sweeps"
@@ -326,20 +332,20 @@ test_run_rebuild_forwards_source_to_drifted_instruction_refresh() {
 }
 
 test_run_compact_without_completion_refreshes_before_finishing_startup() {
-  local root="$TMP_ROOT/run-compact-incomplete" out status=0 refresh_line bootstrap_line
+  local root="$TMP_ROOT/run-compact-incomplete" out status=0 refresh_line
   make_run_primary "$root"
   printf '%s\n' 'INCOMPLETE_START_AGENTS=current' > "$root/AGENTS.md"
 
   out=$(run_hook_pi "$root" --source compact </dev/null) || status=$?
   expect_code 0 "$status" "run wrapper compact without completion proof"
-  assert_contains "$out" "$FULL_BANNER$root" \
-    "compact skipped full startup when no completed startup could be proven"
+  assert_contains "$out" "$REEMIT_BANNER$root" \
+    "compact did not choose read-only replay after incomplete startup"
   assert_contains "$out" "INCOMPLETE_START_AGENTS=current" \
     "compact after an incomplete startup did not conservatively inject current instructions"
   refresh_line=$(printf '%s\n' "$out" | grep -n '^CURRENT AGENTS.md - INSTRUCTION REFRESH$' | head -1 | cut -d: -f1)
-  bootstrap_line=$(printf '%s\n' "$out" | grep -n '^BOOTSTRAP$' | head -1 | cut -d: -f1)
-  [ -n "$refresh_line" ] && [ -n "$bootstrap_line" ] && [ "$refresh_line" -lt "$bootstrap_line" ] \
-    || fail "compact recovery did not emit current instructions before the bulky digest"
+  [ -n "$refresh_line" ] || fail "compact omitted current instructions"
+  assert_not_contains "$out" 'BOOTSTRAP' "compact repeated startup after incomplete startup"
+  assert_absent "$root/state/.session-start-complete" "compact manufactured startup completion"
   assert_absent "$root/state/.session-start-agents-baseline" \
     "compact recovery fabricated a true-start instruction baseline"
 

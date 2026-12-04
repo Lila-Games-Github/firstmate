@@ -131,20 +131,24 @@ test_t12() {
 
 test_t13() {
   local dir due real_python remaining
-  dir=$(make_case t13)
+  dir=$(make_case t13-future)
   emit "$dir" reef "$FACTS" >/dev/null
   drain "$dir"
-  # Recording, acknowledging and checking supervision must finish while this
-  # is still a future wait, including cold subprocess startup on stock macOS.
-  due=$(( $(date +%s) + 10 ))
   # Known-bad: a past schedule is rejected rather than silently muting a wait.
   if wait_outcome "$dir" 1 1; then fail 'T1.3 accepted past next-check'; fi
-  wait_outcome "$dir" 1 "$due"; ack "$dir"
+  wait_outcome "$dir" 1; ack "$dir"
   # This wait is the only remaining work in the home.
   # shellcheck disable=SC2016 # Variables expand in the child shell.
   "$BASH" -c '. "$1/bin/fm-supervision-lib.sh"; fm_supervision_needed "$2"' _ "$ROOT" "$dir/state" \
     || fail 'T1.3 tracked wait did not retain supervision after task/check removal'
   [ "$(emit "$dir" reef "$FACTS")" = false ] || fail 'T1.3 future wait did not fold'
+  # The future assertion must not race the record/ack/supervision work against
+  # a two-second deadline. Exercise expiry separately through the same APIs.
+  dir=$(make_case t13)
+  emit "$dir" reef "$FACTS" >/dev/null
+  drain "$dir"
+  due=$(( $(date +%s) + 10 ))
+  wait_outcome "$dir" 1 "$due"; ack "$dir"
   remaining=$((due - $(date +%s)))
   if [ "$remaining" -gt 0 ]; then sleep "$remaining"; fi
   # No check script or fresh producer output exists at the deadline.

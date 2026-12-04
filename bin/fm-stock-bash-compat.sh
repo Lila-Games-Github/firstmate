@@ -36,7 +36,7 @@ HOLD_CLOCK_TIMEOUT=${FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority|hold-clock]" >&2
+    echo "usage: $0 [--consumer parse|startup-memory|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority|hold-clock]" >&2
     exit 2
   fi
   selected=$2
@@ -135,6 +135,16 @@ run_consumer parse "shell parse sweep" "$PARSE_TIMEOUT" 0 "$STOCK_BASH" -c '
   done < "$shell_inventory"
   [ "$parse_fail" -eq 0 ]
 ' _ "$ROOT" "$STOCK_BASH" "$shell_inventory"
+# Keep executable helpers and fixture shebangs on the selected runtime too.
+memory_runtime_dir="$RUNNER_TEMP/startup-memory-runtime"
+mkdir -p "$memory_runtime_dir"
+ln -sf "$STOCK_BASH" "$memory_runtime_dir/bash"
+run_consumer startup-memory "startup sheet budget and shared-preference replay" "$FLEET_TIMEOUT" 3 \
+  env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" FM_STARTUP_MEMORY_TEST_ONLY=delivery \
+  "$STOCK_BASH" "$ROOT/tests/fm-startup-memory-budget.test.sh"
+run_consumer startup-sheet "early startup sheet and read-only compaction" "$FLEET_TIMEOUT" 2 \
+  env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" FM_SESSION_START_TEST_ONLY=sheet-delivery \
+  "$STOCK_BASH" "$ROOT/tests/fm-session-start.test.sh"
 run_consumer wake-outcomes "wake outcome acknowledgement and custom checks" "$WAKE_OUTCOMES_TIMEOUT" 10 \
   "$STOCK_BASH" "$ROOT/tests/fm-wake-outcomes.test.sh"
 run_consumer fleet "fleet snapshot and view" "$FLEET_TIMEOUT" 18 \

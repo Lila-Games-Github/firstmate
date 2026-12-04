@@ -1538,6 +1538,7 @@ families_for_changed_path() {
       printf '%s\n' live-harness-optin
       printf '%s\n' afk
       ;;
+    bin/fm-startup-memory.sh|bin/fm-startup-memory-lib.sh|bin/fm-memory-migration-check.py|\
     bin/fm-startup-memory-budget.sh|bin/fm-startup-memory-budget-lib.sh)
       printf '%s\n' secondmate
       printf '%s\n' session-bootstrap

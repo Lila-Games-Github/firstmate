@@ -24,7 +24,8 @@ It takes `--source <name>` when the adapter knows the source natively, and other
 | Source | Action | Why |
 | --- | --- | --- |
 | `startup`, `new` | Full digest | This is a true session start that has not taken the helm; Pi CLI continuations are refined to `resume` by the adapter before reaching this boundary. |
-| `clear`, `compact` | `--reemit` after a proven complete startup, otherwise full digest | This process normally has the helm and lost only its context, but an earlier hook may have been truncated after acquiring the lock. |
+| `clear` | `--reemit` after a proven complete startup, otherwise full digest | A clear must finish an earlier truncated startup. |
+| `compact` | Read-only current sheet, index, holds, and applicable Pi instruction refresh | Compaction never reruns startup mutations or drains wakes, even when startup was incomplete. |
 | `resume`, `reload`, `fork` | Delegate to the nudge wrapper | Prior context is restored, so re-running is redundant when the lock is still ours and an instruction is enough when a new process resumed an old session. |
 | unreadable or unrecognized | Full digest | Taking the helm redundantly is cheap and idempotent; not taking it is the bug this tier exists to fix. |
 
@@ -32,11 +33,22 @@ This deliberately inverts the previous nudge matcher, which fired on `startup|re
 Compaction is covered where a tracked adapter delivers that source because a compacted session has lost exactly the digest it needs, and resume is excluded from the run because it restores that digest instead of losing it.
 
 Current harness ownership of the lock and its matching `state/.session-start-complete` record together are the idempotency interlock for the whole scheme.
-The full digest clears that completion record after acquiring the lock and republishes the lock owner's pid only after every stage completes, so `clear` or `compact` cannot skip startup sweeps after a truncated run.
-`bin/fm-lock.sh` already treats a lock this session's own harness holds as its own, so a proven `clear` or `compact` re-emit re-verifies ownership and proceeds, while a lock another live session took meanwhile still produces the ordinary read-only digest.
+The full digest clears that completion record after acquiring the lock and republishes the lock owner's pid only after every stage completes, so `clear` cannot skip startup sweeps after a truncated run.
+Compaction leaves that record untouched and does not claim startup completed; any unfinished startup remains a separate recovery obligation.
+`bin/fm-lock.sh` already treats a lock this session's own harness holds as its own, so a proven `clear` re-emit re-verifies ownership and proceeds, while a lock another live session took meanwhile still produces the ordinary read-only digest.
 On a run-tier harness the nudge cannot also fire: `resume`, `reload`, and `fork` are the only sources routed to it, and on those its own ancestry check stays silent whenever this process already holds the lock.
 
 `bin/fm-session-start.sh --reemit` owns which work a re-emit skips, its true-start AGENTS.md baseline, and its supported stale-instruction refresh pairs; its header is the single owner of those mechanics.
+
+## Working-rules delivery and compaction fallback
+
+The read-only memory inventory prints before the lock, tool probes, and bootstrap, so it survives a later startup timeout.
+`bin/fm-startup-memory.sh` owns the injected payloads and current hold view; `bin/fm-startup-memory-budget.sh` measures that same rendered inventory.
+The emitted `WORKING_RULES_REVISION` can be requested on the next turn to check context delivery after sync or compaction.
+A native compact source delivers this replay through the existing run transport once per adapter generation.
+Where the compatibility table below has no native compact transport, AGENTS.md directs the session to run `bin/fm-sessionstart-run.sh --source compact` once after compaction.
+This instruction fallback does not establish automatic native delivery for those harnesses.
+The replay reads current question, authority, and held-backlog sources rather than a compaction summary, and leaves startup completion and wake records unchanged.
 
 ## Runtime bound
 
@@ -81,9 +93,9 @@ A lock another session holds and a truncated digest therefore surface as digest 
 | Cursor compaction | Uncovered | None. | Cursor's `preCompact` response can return only `user_message` and is absent from Cursor's `additional_context` step set, so it cannot inject a re-emit digest. Delivering one needs its own design and is deliberately deferred to a follow-up; a Cursor primary does not re-emit its digest after a compaction. |
 
 Cursor's `sessionStart` fires at every session open with no source distinction, including a resumed session, so a resume re-runs the full digest; that is redundant and idempotent rather than a lost helm.
-Cursor's compaction surface is uncovered in the same sense as Codex's interactive TUI above: Firstmate registers nothing for `preCompact`, so a compacted Cursor session keeps whatever context survived rather than receiving a fresh digest.
+Cursor's compaction surface is uncovered in the same sense as Codex's interactive TUI above: Firstmate registers nothing for `preCompact`, so a compacted Cursor session uses the explicit replay fallback above.
 
-Pi is the only adapter that injects a message rather than hook stdout, so whatever it injects must carry operational provenance or the Ahoy skill would have to guess whether it was captain-authored.
+Pi and omp inject messages rather than hook stdout, so their injected content must carry operational provenance or the Ahoy skill would have to guess whether it was captain-authored.
 For `session_start`, the extension activates a session-id and monotonic-generation owner synchronously, starts the wrapper once, and makes `before_agent_start` await that same promise before returning Pi's persistent `message` result.
 Replacement or shutdown stops the matching process group, and stale generations cannot deliver into the active session.
 An eligible native failure or empty result settles before the extension returns the existing exact manual instruction, so native and manual startup never run concurrently.

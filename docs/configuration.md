@@ -378,21 +378,28 @@ Each home's gitignored `data/captain-questions.md` is the captain-readable regis
 
 ## Operational learnings (data/learnings.md)
 
-Fleet-local operational facts and gotchas live locally in `data/learnings.md`; it is gitignored and printed after the captain-preference files in the session-start context digest.
+Fleet-local operational facts and gotchas live locally in `data/learnings.md`; it is gitignored and remains an on-demand source linked by the startup memory index.
 The file is created lazily on first learning and follows the internal [`stow` skill's](../.agents/skills/stow/SKILL.md) aging-tier and cold-archive contract: inspect the current file first and curate it instead of appending forever.
 There is no shared learnings file by captain decision.
 
 ## Startup memory budget (config/startup-memory-budget)
 
-`config/startup-memory-budget` is the primary-authoritative per-home allowance for the startup prompt-memory surface: `data/captain.md`, `data/captain-shared.md`, and `data/learnings.md` together.
+`config/startup-memory-budget` is the primary-authoritative per-home allowance for the rendered prompt-memory inputs declared once in `bin/fm-startup-memory-lib.sh`.
+The loader and budget report consume that same inventory, including fallback text.
+The working sheet uses the existing primary-owned shared-preferences channel; until the owner publishes an approved sheet through the marker contract in that library, startup emits a revisioned placeholder with zero approved rules.
+The optional `data/memory-index.md` provides subject pointers; its built-in fallback points to the preserved local preference, shared preference, and learning sources without claiming a migration.
+Startup never rewrites those sources, and supervisors retrieve relevant entries with provenance on demand.
+`bin/fm-memory-migration-check.py` provides a read-only source-to-destination coverage check; its header owns the input format.
+No migration or approval is inferred from legacy content.
 The locked mutable bootstrap path materializes its visible default of `7500` estimated tokens in a primary home when the file is absent.
 To select another allowance, replace the primary home's file with one valid positive value in the exact format below; the next locked bootstrap convergence or `bin/fm-config-push.sh` propagates it to registered secondmates.
 A secondmate does not create an independent default and instead receives the primary value through the inherited-local-material contract in [`secondmate-provisioning`](../.agents/skills/secondmate-provisioning/SKILL.md).
 The file must be one positive base-10 integer followed by exactly one newline in a regular, single-linked file beneath a non-symlinked `config/` directory.
 Malformed, multi-line, symlinked, hardlinked, special, or otherwise unsafe values are rejected rather than treated as a default.
-Use `bin/fm-startup-memory-budget.sh read` to validate and print the effective value, or `bin/fm-startup-memory-budget.sh report` to account for the three files.
-The stable local estimate is `ceil(UTF-8 bytes / 3)` per file, a conservative portable approximation rather than a provider-exact tokenizer.
-An inherited `data/captain-shared.md` counts in a secondmate's total but remains primary-owned and read-only there.
+Use `bin/fm-startup-memory-budget.sh read` to validate and print the effective value, or `bin/fm-startup-memory-budget.sh report` to account for the exact injected payloads.
+Use its `check` command when exceeding the allowance must fail validation.
+The stable local estimate is `ceil(UTF-8 bytes / 3)` per rendered input, a conservative portable approximation rather than a provider-exact tokenizer.
+The rendered inherited sheet counts in a secondmate's total and remains primary-owned and read-only there.
 The internal [`/stow` skill](../.agents/skills/stow/SKILL.md) owns curation and its automatic secondmate cascade, which accounts every home against this same per-home allowance separately rather than against a fleet total.
 The helper's header owns exact parsing, publication, and report output mechanics.
 

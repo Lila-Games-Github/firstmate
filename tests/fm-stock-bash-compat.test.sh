@@ -28,6 +28,7 @@ SH
   cat > "$tmp/tests/consumer.sh" <<'SH'
 #!/usr/bin/env bash
 case "${0##*/}" in
+  fm-startup-memory-budget.test.sh) key=startup-memory; count=3 ;;
   fm-fleet-snapshot-view.test.sh) key=fleet; count=18 ;;
   fm-wake-outcomes.test.sh) key=wake-outcomes; count=10 ;;
   fm-bearings-snapshot.test.sh)
@@ -45,11 +46,12 @@ case "${0##*/}" in
   fm-rule-guard.test.sh) key=rule-reminder; count=1 ;;
   fm-session-start.test.sh)
     case "${FM_SESSION_START_TEST_ONLY:-}" in
+      sheet-delivery) key=startup-sheet; count=2 ;;
       owner-authority) key=owner-authority ;;
       correction-reminder) key=startup-rule-reminder ;;
       *) exit 2 ;;
     esac
-    count=1
+    count=${count:-1}
     ;;
   fm-landing-queue.test.sh)
     if [ "${FM_LANDING_QUEUE_TEST_ONLY:-}" = spec ]; then
@@ -96,6 +98,7 @@ done
 [ "$key" != merge ] || printf 'later consumer completed\n'
 SH
   for file in \
+    fm-startup-memory-budget.test.sh \
     fm-fleet-snapshot-view.test.sh \
     fm-wake-outcomes.test.sh \
     fm-bearings-snapshot.test.sh \
@@ -183,7 +186,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 29 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 31 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -218,6 +221,8 @@ test_every_hung_consumer_is_named_and_streamed() {
     fi
   done <<'EOF'
 inventory|shell parse sweep
+startup-memory|startup sheet budget and shared-preference replay
+startup-sheet|early startup sheet and read-only compaction
 hold-clock|hold policy through watcher, supervision and WP1 dispositions
 wake-outcomes|wake outcome acknowledgement and custom checks
 fleet|fleet snapshot and view
