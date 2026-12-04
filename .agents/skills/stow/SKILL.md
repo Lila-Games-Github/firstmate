@@ -221,6 +221,10 @@ A local skill exists only in this home, so offloading an entry out of `data/capt
 3. **Write within the existing boundaries.**
    - Captain preferences and fleet-local operational facts belong in the destination selected by AGENTS.md after the required whole-file curation pass.
      Create `data/learnings.md` only for a genuinely new local learning with no stronger owner.
+     For a new entry about the product owner's instructions, use the three labelled parts owned by `bin/fm-memory-rule.py` in that destination: dated original quoted words with transcript reference, an explicitly labelled session interpretation, and application.
+     If the source words cannot be quoted, keep the material as a `Memory note` and never promote it to the always-loaded sheet or source-derived index.
+     Run `bin/fm-memory-rule.py check` on the edited memory file before finishing the pass.
+     Leave new owner-instruction summaries out of `data/memory-index.md`; the startup renderer derives their index lines from the original words.
    - In a primary home, curate shared captain preferences only under the existing primary-authoritative shared-preference contract.
      In a secondmate home, route a newly discovered shared preference to the main firstmate through marked status or a document pointer instead of editing the inherited file.
    - Project-intrinsic knowledge never goes directly into a project's `AGENTS.md`.

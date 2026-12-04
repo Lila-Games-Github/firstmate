@@ -385,8 +385,12 @@ EOF
 
   assert_not_contains "$out" "shared from primary" "unapproved shared source entered the sheet"
   assert_contains "$out" 'WORKING_RULES_REVISION=pending-d4-v1' "unapproved source lost the placeholder"
+  shared_header > "$home/data/captain-shared.md"
   printf '%s\n' '<!-- fm-working-rules revision=synthetic-shared-v1 approved=2026-01-01 -->' \
-    >> "$home/data/captain-shared.md"
+    '## Owner instruction: synthetic-shared' \
+    'Original words (2026-01-01; transcript synthetic:3): "Keep shared from primary."' \
+    'Session interpretation: This applies to the synthetic shared source.' \
+    'Application: Keep the shared source.' >> "$home/data/captain-shared.md"
   before=$(cksum "$home/data/captain-shared.md")
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
     "$ROOT/bin/fm-session-start.sh")
