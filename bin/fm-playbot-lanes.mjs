@@ -3983,8 +3983,20 @@ async function withPlaybotPage(callback, readTimeoutMs = 0) {
   throw new Error("No Playbot project renderer exposes electronAPI.invoke");
 }
 
+// The exact routing rejection is side-effect free. Retry it with Playbot's
+// local-computer selector, then keep that selector for this process.
 async function playbotInvoke(channel, payload) {
-  return withPlaybotPage((client) => client.evaluate(`window.electronAPI.invoke(${JSON.stringify(channel)}, ${JSON.stringify(payload)})`));
+  const invoke = () => {
+    const computer = detectedComputerRouting ? ', { computer: "this" }' : '';
+    return withPlaybotPage((client) => client.evaluate(`window.electronAPI.invoke(${JSON.stringify(channel)}, ${JSON.stringify(payload)}${computer})`));
+  };
+  try {
+    return await invoke();
+  } catch (error) {
+    if (detectedComputerRouting || (error instanceof Error ? error.message : String(error)) !== `${channel} names no computer.`) throw error;
+    detectedComputerRouting = true;
+    return invoke();
+  }
 }
 
 // Playbot renamed its MCP server IPC channels from `codex:mcpServers:*` to
@@ -4183,15 +4195,23 @@ function createThreadId() {
 const CHAT_API_PROBE = { destination: { kind: "new-workspace", workspace: {} } };
 let detectedChatApi = null;
 let detectedWorkspaceLaunchSchema = null;
+let detectedComputerRouting = false;
 
 async function chatCreationApi() {
   if (detectedChatApi) return detectedChatApi;
   const probe = async (channel) => withPlaybotPage((client) => client.evaluate(
-    `window.electronAPI.invoke(${JSON.stringify(channel)}, ${JSON.stringify(CHAT_API_PROBE)}).then(() => ({ accepted: true }), (error) => ({ accepted: false, message: String((error && error.message) || error) }))`
+    `window.electronAPI.invoke(${JSON.stringify(channel)}, ${JSON.stringify(CHAT_API_PROBE)}${detectedComputerRouting ? ', { computer: "this" }' : ''}).then(() => ({ accepted: true }), (error) => ({ accepted: false, message: String((error && error.message) || error) }))`
   ));
   let channel = "threads:launch";
   let outcome = await probe(channel);
   if (!outcome || outcome.accepted !== false) throw new Error(`Playbot accepted the ${channel} capability probe; refusing to guess the chat-creation API`);
+  if (outcome.message === `${channel} names no computer.`) {
+    detectedComputerRouting = true;
+    outcome = await probe(channel);
+    if (!outcome || outcome.accepted !== false || outcome.message === `${channel} names no computer.`) {
+      throw new Error(`Playbot did not reject the ${channel} computer-scoped capability probe with a known schema; refusing to guess`);
+    }
+  }
   if (/No handler registered/i.test(outcome.message ?? "")) {
     channel = "threads:launchTask";
     outcome = await probe(channel);

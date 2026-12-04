@@ -1556,7 +1556,7 @@ function scheduleDeferredWrite(mutate, delayMs, attemptsLeft = 20) {
 
 function createWorkspaceRows(db, spec) {
   const mode = currentMode();
-  if (mode === 'mode' || mode === 'current') {
+  if (mode === 'mode' || mode === 'current' || mode === 'computer') {
     if (Object.keys(spec).some((key) => !['projectId', 'mode', 'baseRef', 'branch'].includes(key))) throw new Error('new workspace payload has unrecognized keys');
     if (spec.mode !== 'from') throw new Error('new workspace payload requires mode from');
   } else if (spec.strategy !== 'project') throw new Error('fixture implements only the project strategy');
@@ -1582,7 +1582,7 @@ function createWorkspaceRows(db, spec) {
   }
   const rootsDelay = readFileOr(workspaceRootsDelayFile, '');
   const commitRoots = (handle) => {
-    for (const row of rows) handle.prepare('INSERT INTO workspace_roots VALUES (?, ?, ?, ?)').run(...row);
+    for (const row of rows) handle.prepare('INSERT INTO workspace_roots (workspace_id, project_root_id, path, branch) VALUES (?, ?, ?, ?)').run(...row);
   };
   if (!rootsDelay) {
     commitRoots(db);
@@ -1652,9 +1652,14 @@ function launchThread(db, payload) {
   };
 }
 
-async function electronInvoke(channel, payload) {
-  fs.appendFileSync(callsFile, `${JSON.stringify({ channel, payload })}\n`);
+async function electronInvoke(channel, payload, computer) {
+  fs.appendFileSync(callsFile, `${JSON.stringify({ channel, payload, computer })}\n`);
   const mode = currentMode();
+  const current = mode === 'current' || mode === 'computer';
+  if (mode.startsWith('computer') && (channel.startsWith('threads:') || channel.startsWith('workspace:')) && computer?.computer !== 'this') {
+    if (channel === 'threads:launch') throw new Error('threads:launch names no computer.');
+    throw new Error(`${channel} names no computer.`);
+  }
   if (missingChannels().includes(channel)) throw new Error(`No handler registered for '${channel}'`);
   const db = new DatabaseSync(path.join(desktop, 'playbot.db'));
   try {
@@ -1786,14 +1791,14 @@ async function electronInvoke(channel, payload) {
       return launchThread(db, payload);
     }
     if (channel === 'workspace:planNewChat') {
-      if (mode !== 'current') throw new Error(`No handler registered for '${channel}'`);
+      if (mode !== 'current' && mode !== 'computer' && mode !== 'computer-unknown') throw new Error(`No handler registered for '${channel}'`);
       if (payload.action !== 'fork' || payload.includeLocalChanges !== false || payload.primary.source.kind !== 'branch') throw new Error('invalid new-chat intent');
       return { destination: { kind: 'new-workspace', workspace: { projectId: payload.projectId, mode: 'from' } } };
     }
     if (channel === 'threads:launchTask') {
-      if (mode !== 'current' && mode !== 'current-unknown') throw new Error(`No handler registered for '${channel}'`);
+      if (mode !== 'current' && mode !== 'current-unknown' && mode !== 'computer' && mode !== 'computer-unknown') throw new Error(`No handler registered for '${channel}'`);
       if (payload.destination?.kind === 'new-workspace' && Object.keys(payload.destination.workspace ?? {}).length === 0) {
-        if (mode === 'current-unknown') throw new Error('unexpected workspace validation shape');
+        if (mode === 'current-unknown' || mode === 'computer-unknown') throw new Error('unexpected workspace validation shape');
         throw new Error(JSON.stringify([{ code: 'invalid_value', values: ['open', 'from', 'copy'], path: ['destination', 'workspace', 'mode'] }]));
       }
       const destination = payload.destination?.kind === 'new-chat'
@@ -1812,7 +1817,7 @@ async function electronInvoke(channel, payload) {
       return { workspaceId: result.workspace.id, threadId: result.thread.id, url: 'playbot://thread' };
     }
     if (channel === 'workspace:renameBranch') {
-      if (mode !== 'current') throw new Error(`No handler registered for '${channel}'`);
+      if (!current) throw new Error(`No handler registered for '${channel}'`);
       const roots = db.prepare('SELECT path FROM workspace_roots WHERE workspace_id = ?').all(payload.workspaceId);
       for (const root of roots) {
         const result = spawnSync('git', ['-C', root.path, 'checkout', '-B', payload.newBranch], { encoding: 'utf8' });
@@ -1822,7 +1827,7 @@ async function electronInvoke(channel, payload) {
       return {};
     }
     if (channel === 'workspace:update') {
-      if (mode !== 'current') throw new Error(`No handler registered for '${channel}'`);
+      if (!current) throw new Error(`No handler registered for '${channel}'`);
       db.prepare('UPDATE workspaces SET name = ? WHERE id = ?').run(payload.changes.name, payload.id);
       return {};
     }
@@ -1896,13 +1901,13 @@ async function electronInvoke(channel, payload) {
       return null;
     }
     if (channel === 'threads:archiveThread') {
-      if (mode === 'current') throw new Error("No handler registered for 'threads:archiveThread'");
+      if (current) throw new Error("No handler registered for 'threads:archiveThread'");
       const changed = db.prepare('UPDATE workspace_threads SET archived = 1 WHERE id = ?').run(payload.threadId);
       if (Number(changed.changes) !== 1) throw new Error(`Thread not found: ${payload.threadId}`);
       return null;
     }
     if (channel === 'threads:archive') {
-      if (mode !== 'current') throw new Error("No handler registered for 'threads:archive'");
+      if (!current) throw new Error("No handler registered for 'threads:archive'");
       if (Object.keys(payload).join(',') !== 'threadId') throw new Error('archive payload has unexpected keys');
       const changed = db.prepare('UPDATE workspace_threads SET archived = 1 WHERE id = ?').run(payload.threadId);
       if (Number(changed.changes) !== 1) throw new Error(`Thread not found: ${payload.threadId}`);
@@ -1939,15 +1944,15 @@ async function electronInvoke(channel, payload) {
             : candidate),
         });
       }
-      return mode === 'current' ? null : projectedSnapshot(snapshot);
+      return current ? null : projectedSnapshot(snapshot);
     }
     if (channel === 'threads:send' || channel === 'threads:sendMessage') {
-      if (mode === 'current' && channel === 'threads:send') throw new Error("No handler registered for 'threads:send'");
-      if (mode !== 'current' && channel === 'threads:sendMessage') throw new Error("No handler registered for 'threads:sendMessage'");
+      if (current && channel === 'threads:send') throw new Error("No handler registered for 'threads:send'");
+      if (!current && channel === 'threads:sendMessage') throw new Error("No handler registered for 'threads:sendMessage'");
       // A legacy Playbot returns nothing here, which is what leaves delivery
       // unconfirmed; a modern one returns the thread snapshot and holds the
       // message whenever the chat is parked on a card or already has a queue.
-      if (mode !== 'modern' && mode !== 'current') return null;
+      if (mode !== 'modern' && !current) return null;
       if (readFileOr(sendNonObjectFile, '')) return 'accepted';
       const store = loadSnapshots();
       const snapshot = store[payload.threadId] ?? emptySnapshot(payload.threadId);
@@ -1984,7 +1989,7 @@ async function electronInvoke(channel, payload) {
           .run('ready', completesAt, payload.threadId);
       }
       const sendDrop = readFileOr(sendDropFile, '');
-      return mode === 'current' ? { workspaceId: 'ws-worker', threadId: payload.threadId, url: 'playbot://thread' } : projectedSnapshot(snapshot, sendDrop);
+      return current ? { workspaceId: 'ws-worker', threadId: payload.threadId, url: 'playbot://thread' } : projectedSnapshot(snapshot, sendDrop);
     }
     throw new Error(`fixture does not implement channel ${channel}`);
   } finally {
@@ -9807,3 +9812,56 @@ NODE
 post_again=$(PATH="$FIXTURE_ROOT/adopt-bin:$PATH" PLAYBOT_LANES_CONTROLLER_ROOT="$adopt_home" FM_HOME="$adopt_home" node --no-warnings "$SCRIPT" call post_merge_ticket "$post_args") || fail "post_merge_ticket retry failed"
 POST_AGAIN="$post_again" node --no-warnings -e 'if(JSON.parse(process.env.POST_AGAIN).structuredContent.sent)process.exit(1)' || fail "post-merge command sent twice"
 pass "fm-playbot-lanes: post-merge ticket command sends once to original chat"
+
+# Playbot 1.7.42 routes machine IPC through the invocation's third argument.
+# The first rejection is exact, and the follow-up must still identify a known
+# launch schema before creating a workspace.
+printf 'computer\n' > "$FIXTURE_ROOT/ipc-mode"
+rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
+out=$(node --no-warnings "$SCRIPT" doctor)
+OUT="$out" CALLS="$FIXTURE_ROOT/ipc-calls.jsonl" node --no-warnings <<'NODE' || fail "computer-scoped launch API was not detected"
+const fs = require('node:fs');
+const value = JSON.parse(process.env.OUT);
+const calls = fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n').map(JSON.parse)
+  .filter(call => call.channel.startsWith('threads:'));
+if (value.chatCreation !== 'launchTask') process.exit(1);
+if (calls.map(call => call.channel).join(',') !== 'threads:launch,threads:launch,threads:launchTask') process.exit(1);
+if (calls[0].computer !== undefined || calls[1].computer?.computer !== 'this' || calls[2].computer?.computer !== 'this') process.exit(1);
+NODE
+
+rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
+out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_chat\",\"arguments\":{\"project\":$worker_json,\"newWorkspace\":{\"baseBranch\":\"main\"},\"title\":\"Computer scoped chat\",\"model\":\"gpt-6-astra\",\"reasoningEffort\":\"xhigh\"}}}")
+OUT="$out" CALLS="$FIXTURE_ROOT/ipc-calls.jsonl" node --no-warnings <<'NODE' || fail "computer-scoped create_chat did not persist its workspace and model"
+const fs = require('node:fs');
+const value = JSON.parse(process.env.OUT).result?.structuredContent?.thread;
+const calls = fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n').map(JSON.parse);
+if (!value?.workspaceId || value.model !== 'gpt-6-astra' || value.reasoningEffort !== 'xhigh') process.exit(1);
+if (calls.map(call => call.channel).join(',') !== 'threads:launch,threads:launch,threads:launchTask,workspace:planNewChat,threads:launchTask') process.exit(1);
+if (calls.slice(1).some(call => call.computer?.computer !== 'this')) process.exit(1);
+if (calls[4].payload.destination.kind !== 'new-chat' || calls[4].payload.title !== 'Computer scoped chat') process.exit(1);
+NODE
+pass "fm-playbot-lanes: 1.7.42 computer-scoped launch creates a workspace and persists the requested profile"
+
+computer_thread=$(OUT="$out" node --no-warnings -e 'process.stdout.write(JSON.parse(process.env.OUT).result.structuredContent.thread.id)')
+rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
+out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"archive_chat\",\"arguments\":{\"project\":$worker_json,\"thread\":\"$computer_thread\",\"confirm\":true}}}")
+OUT="$out" CALLS="$FIXTURE_ROOT/ipc-calls.jsonl" node --no-warnings <<'NODE' || fail "computer-scoped archive did not complete in a fresh process"
+const fs = require('node:fs');
+const value = JSON.parse(process.env.OUT).result?.structuredContent;
+const calls = fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n').map(JSON.parse);
+if (!value?.archived || calls.map(call => call.channel).join(',') !== 'threads:archiveThread,threads:archiveThread,threads:launch,threads:launchTask,threads:archive') process.exit(1);
+if (calls[0].computer !== undefined || calls.slice(1).some(call => call.computer?.computer !== 'this')) process.exit(1);
+NODE
+pass "fm-playbot-lanes: computer-scoped archive retries the local selector in a fresh process"
+
+printf 'computer-unknown\n' > "$FIXTURE_ROOT/ipc-mode"
+rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
+out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_chat\",\"arguments\":{\"project\":$worker_json,\"newWorkspace\":{},\"title\":\"Unknown computer schema\"}}}")
+OUT="$out" CALLS="$FIXTURE_ROOT/ipc-calls.jsonl" node --no-warnings <<'NODE' || fail "unknown computer-scoped schema was accepted"
+const fs = require('node:fs');
+const value = JSON.parse(process.env.OUT);
+const calls = fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n').map(JSON.parse);
+if (!value.error?.message.includes('unknown workspace schema') || !value.error.message.includes('refusing to guess')) process.exit(1);
+if (calls.some(call => call.channel === 'workspace:planNewChat')) process.exit(1);
+NODE
+pass "fm-playbot-lanes: unknown computer-scoped launch schema refuses before creation"
