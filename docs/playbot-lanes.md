@@ -106,7 +106,8 @@ Workspace and thread ordering is deterministic for identical persisted state.
 ## Chat-creation API detection
 
 Playbot 0.94.0 folded chat and workspace creation into `threads:launch`, and 0.157.0 moved it to `threads:launchTask` with flat thread fields.
-The server probes `threads:launch` and, when that handler is missing, `threads:launchTask` with an incomplete workspace payload that both known schemas reject before creation.
+The server probes `threads:launch` and, when that handler is missing, `threads:launchTask` with an incomplete workspace payload that known schemas reject before creation.
+Playbot 1.7.42 rejects an unscoped probe with `threads:launch names no computer.`, so the server repeats it with the app's local `computer: "this"` invocation selector and uses that selector for subsequent machine calls.
 Two missing handlers select the pre-0.94 `threads:openThread` and `workspace:create` channels; an accepted probe or unknown validation schema refuses rather than guessing.
 Every launch passes `activate: false`, so creation leaves UI selection and focus alone; Playbot generates the chat id and returns it with the workspace id.
 The `doctor` command reports the detected API as `chatCreation`.
