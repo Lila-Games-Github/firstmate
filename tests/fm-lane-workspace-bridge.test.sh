@@ -88,6 +88,30 @@ if python3 "$bridge" collect "$home" sample "$worker" > "$tmp/unsafe.out" 2>&1; 
 fi
 rm "$box/captures/escape"
 
+# A live watcher answers a lane request on its next cycle, long before the slow
+# check sweep that runs the lane poll's collect (pinned far away here).
+watch_home="$tmp/watch-home"
+mkdir -p "$watch_home/state" "$watch_home/data" "$watch_home/config"
+python3 "$bridge" prepare "$watch_home" watched "$worker" > /dev/null
+watched_box="$worker/.firstmate/watched"
+printf 'kind=lane\nworktree=%s\nlanding_branch=%s\n' "$worker" "$landing" > "$watch_home/state/watched.meta"
+(cd "$worker" && timeout 25 python3 .firstmate/watched/fm-lane-workspace-bridge.py request base-check "$landing" > "$tmp/watched.out" 2>&1) &
+request_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(find "$watched_box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 1 ] && break
+  sleep 1
+done
+FM_HOME="$watch_home" FM_POLL=1 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+  "$ROOT/bin/fm-watch-checkpoint.sh" --seconds 8 > "$tmp/watch.out" 2> "$tmp/watch.err" || true
+wait "$request_pid" || fail "watcher left the lane request unanswered until the check sweep: $(cat "$tmp/watched.out")"
+grep -q 'current:' "$tmp/watched.out" || fail "watcher-served request did not return the base verdict: $(cat "$tmp/watched.out")"
+[ "$(find "$watched_box/requests" "$watched_box/responses" -maxdepth 1 -name '*.json' | wc -l)" -eq 0 ] \
+  || fail "watcher-served request left exchange files behind"
+if python3 "$bridge" serve "$watch_home" '../escape' "$worker" > "$tmp/serve-bad.out" 2>&1; then
+  fail "serve accepted an invalid lane task id"
+fi
+grep -q 'invalid lane task id' "$tmp/serve-bad.out" || fail "serve refusal omitted its reason"
+
 mkdir -p "$tmp/testfarm/compat"
 cat > "$tmp/testfarm/compat/fm-test-service.py" <<'PY'
 #!/usr/bin/env python3
@@ -122,4 +146,4 @@ if FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-herdr fixture --mode direct-PR 
 fi
 grep -q 'workspace exchange' "$tmp/herdr.out" || fail "Herdr refusal omitted the workspace reason"
 
-pass "lane workspace exchange: 2 status lines and 3 files collected; base and UID checks ran on the real worktree; bad request and symlink rejected; 3 lane modes stay workspace-local"
+pass "lane workspace exchange: 2 status lines and 3 files collected; base and UID checks ran on the real worktree; a live watcher answered a request without the check sweep; bad request, bad serve task, and symlink rejected; 3 lane modes stay workspace-local"
