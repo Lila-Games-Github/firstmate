@@ -3,10 +3,24 @@
 
 Usage: fm-lane-workspace-bridge.py prepare HOME TASK WORKTREE
        fm-lane-workspace-bridge.py collect HOME TASK WORKTREE
+       fm-lane-workspace-bridge.py serve HOME TASK WORKTREE
        fm-lane-workspace-bridge.py request OP [ARG ...]
 
 The copied request endpoint writes only below its own workspace directory.
 The controller endpoint owns all reads and writes in the Firstmate home.
+
+collect forwards status, handoffs, receipts, and captures, then answers
+pending requests; the lane's watcher poll runs it on the slow check sweep.
+serve answers pending requests only. bin/fm-watch.sh starts it detached on
+every watcher cycle for each lane with an unanswered request, so an answer
+never waits for the check sweep. serve takes the same per-task lock without
+blocking and exits at once when a collect or serve already holds it, and it
+moves into its own session so a watcher exit cannot kill a half-run helper.
+
+A request waits REQUEST_WAIT seconds. Its answer arrives within one watcher
+cycle gap (FM_POLL, signal grace, and one slow check sweep) plus the helper
+command's own COMMAND_TIMEOUT, which REQUEST_WAIT exceeds with margin while
+the watcher is live.
 """
 import hashlib
 import fcntl
@@ -23,6 +37,8 @@ import uuid
 TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 OPS = {"base-check", "addon-guard", "uid-collisions", "test-service", "landing-queue", "ensure-agents"}
 MAX_FILE = 64 * 1024 * 1024
+COMMAND_TIMEOUT = 150
+REQUEST_WAIT = 360
 
 
 def fail(message):
@@ -109,7 +125,7 @@ def request(box, op, args):
     payload = {"op": op, "args": args}
     atomic(box / "requests" / f"{ident}.json", (json.dumps(payload) + "\n").encode())
     response = box / "responses" / f"{ident}.json"
-    deadline = time.monotonic() + 180
+    deadline = time.monotonic() + REQUEST_WAIT
     while time.monotonic() < deadline:
         if response.exists():
             plain_file(response)
@@ -182,18 +198,39 @@ def command(home, task, root, op, args):
         argv = [str(code / "fm-landing-queue.sh"), args[0], task, "--project", str(root), *args[1:]]
     else:
         fail("unsupported lane request")
-    run = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=150)
+    run = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
     return {"code": run.returncode, "output": (run.stdout + run.stderr)[:100_000]}
 
 
-def collect(home, task, root):
+def task_lock(home, task):
     home = Path(home).resolve(strict=True)
     if not TASK.fullmatch(task):
         fail("invalid lane task id")
-    lock = home / "state" / f".{task}.lane-output.lock"
+    return home, home / "state" / f".{task}.lane-output.lock"
+
+
+def collect(home, task, root):
+    home, lock = task_lock(home, task)
     with lock.open("a+b") as stream:
         fcntl.flock(stream, fcntl.LOCK_EX)
         return _collect(home, task, root)
+
+
+def serve(home, task, root):
+    home, lock = task_lock(home, task)
+    try:
+        os.setsid()
+    except OSError:
+        pass
+    with lock.open("a+b") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"busy": True}
+        root, box = exchange(root, task)
+        plain_dir(box.parent)
+        plain_dir(box)
+        return {"answered": answer_requests(home, task, root, box)}
 
 
 def _collect(home, task, root):
@@ -253,10 +290,16 @@ def _collect(home, task, root):
                 stream.write(chunk)
             cursor["offset"] = end
     atomic(cursor_file, (json.dumps(cursor, sort_keys=True) + "\n").encode())
+    answer_requests(home, task, root, box)
+    return {"status_bytes": cursor["offset"], "files": len(cursor["files"]), "requests": len(list((box / "requests").glob("*.json")))}
+
+
+def answer_requests(home, task, root, box):
     requests = box / "requests"
     responses = box / "responses"
     plain_dir(requests)
     plain_dir(responses)
+    answered = 0
     for file in sorted(requests.glob("*.json")):
         plain_file(file)
         response = responses / file.name
@@ -270,7 +313,8 @@ def _collect(home, task, root):
         except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             result = {"code": 1, "output": f"lane request failed: {exc}\n"}
         atomic(response, (json.dumps(result) + "\n").encode())
-    return {"status_bytes": cursor["offset"], "files": len(cursor["files"]), "requests": len(list(requests.glob("*.json")))}
+        answered += 1
+    return answered
 
 
 def main():
@@ -283,10 +327,10 @@ def main():
         if len(sys.argv) < 3:
             fail("request requires an operation")
         return request(Path(__file__).resolve().parent, sys.argv[2], sys.argv[3:])
-    if len(sys.argv) != 5 or verb not in {"prepare", "collect"}:
+    if len(sys.argv) != 5 or verb not in {"prepare", "collect", "serve"}:
         fail(__doc__)
     home, task, root = sys.argv[2:]
-    result = prepare(home, task, root) if verb == "prepare" else collect(home, task, root)
+    result = {"prepare": prepare, "collect": collect, "serve": serve}[verb](home, task, root)
     print(str(result) if isinstance(result, Path) else json.dumps(result))
     return 0
 

@@ -2143,6 +2143,48 @@ remote_child_check_detached() {
   REMOTE_CHILD_CHECK_PID=$!
 }
 
+# Playbot lane helper requests (bin/fm-lane-workspace-bridge.py owns the
+# protocol and the answer bound) are answered on every cycle, not only when the
+# lane's own poll runs on the slow check sweep: a requester waits a bounded
+# time, and a sweep can be CHECK_INTERVAL or more away. Detection is a cheap
+# glob for a request with no response; each such lane gets its own detached
+# `serve`, which holds that lane's lock without blocking, so a busy lane never
+# delays another and a repeat start while one is serving exits at once.
+# Failures stay silent here because the lane poll reports collection failures.
+lane_request_unanswered() {  # <exchange-dir>
+  local request
+  for request in "$1"/requests/*.json; do
+    [ -f "$request" ] && [ ! -L "$request" ] || continue
+    [ -e "$1/responses/${request##*/}" ] || return 0
+  done
+  return 1
+}
+
+lane_requests_serve_detached() {
+  local meta id kind worktree line box
+  for meta in "$STATE"/*.meta; do
+    [ -f "$meta" ] && [ ! -L "$meta" ] || continue
+    id=${meta##*/}
+    id=${id%.meta}
+    kind=""
+    worktree=""
+    while IFS= read -r line || [ -n "$line" ]; do
+      case "$line" in
+        kind=*) kind=${line#kind=} ;;
+        worktree=*) worktree=${line#worktree=} ;;
+      esac
+    done < "$meta"
+    [ "$kind" = lane ] && [ -n "$worktree" ] || continue
+    box="$worktree/.firstmate/$id"
+    [ -d "$box/requests" ] && [ ! -L "$box" ] || continue
+    lane_request_unanswered "$box" || continue
+    # The bridge takes the home that holds this state directory, exactly as
+    # the lane poll's own collect does, so both contend for one task lock.
+    python3 "$SCRIPT_DIR/fm-lane-workspace-bridge.py" serve "${STATE%/*}" "$id" "$worktree" \
+      </dev/null >/dev/null 2>&1 &
+  done
+}
+
 PR_POLL_CONTROL_LOCK=
 PR_POLL_PUBLISH_LOCK=
 
@@ -2300,6 +2342,9 @@ while :; do
   if reconcile_requests_pending; then
     reconcile_requests_detached
   fi
+
+  # Answer Playbot lane helper requests well inside the requester's wait.
+  lane_requests_serve_detached
 
   # Parent-owned secondmate pending-reply reconciliation: resolve correlated
   # parent reports, observe backend busy/idle turn completion, send one recovery

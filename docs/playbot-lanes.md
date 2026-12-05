@@ -35,6 +35,7 @@ A Playbot-chat controller can register durable worker routes and receive backgro
 A normal-terminal controller has no Playbot chat to wake, so `dispatch` arms that worker's firstmate watcher poll for it and it supervises through bounded status and conversation reads.
 For a task-bound lane, dispatch prepares an ignored `.firstmate/<task-id>/` exchange inside the registered workspace before sending the task.
 The lane writes status, handoffs, receipts, and captures there; the watcher poll collects them into the owning Firstmate home and runs supported helper requests on the lane's behalf.
+The watcher also answers a pending helper request on every cycle rather than waiting for the slow check sweep, so a request is answered well inside the requester's wait while the watcher is live.
 Firstmate sends instructions and test results through the lane's Playbot chat.
 `bin/fm-lane-workspace-bridge.py` owns the exchange and request protocol.
 
