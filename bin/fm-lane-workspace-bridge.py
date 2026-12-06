@@ -5,6 +5,7 @@ Usage: fm-lane-workspace-bridge.py prepare HOME TASK WORKTREE
        fm-lane-workspace-bridge.py collect HOME TASK WORKTREE
        fm-lane-workspace-bridge.py serve HOME TASK WORKTREE
        fm-lane-workspace-bridge.py request OP [ARG ...]
+       fm-lane-workspace-bridge.py lookup REQUEST_ID
 
 The copied request endpoint writes only below its own workspace directory.
 The controller endpoint owns all reads and writes in the Firstmate home.
@@ -17,10 +18,8 @@ never waits for the check sweep. serve takes the same per-task lock without
 blocking and exits at once when a collect or serve already holds it, and it
 moves into its own session so a watcher exit cannot kill a half-run helper.
 
-A request waits REQUEST_WAIT seconds. Its answer arrives within one watcher
-cycle gap (FM_POLL, signal grace, and one slow check sweep) plus the helper
-command's own COMMAND_TIMEOUT, which REQUEST_WAIT exceeds with margin while
-the watcher is live.
+A request returns a pending lookup id when its local wait expires. The watcher
+keeps the request and publishes its eventual answer for `lookup REQUEST_ID`.
 """
 import hashlib
 import fcntl
@@ -37,8 +36,10 @@ import uuid
 TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 OPS = {"base-check", "addon-guard", "uid-collisions", "test-service", "landing-queue", "ensure-agents"}
 MAX_FILE = 64 * 1024 * 1024
-COMMAND_TIMEOUT = 150
-REQUEST_WAIT = 360
+# The 6 Dec daily lessons report measured bridge answer latency at 419-904 s.
+# Keep the finite guard above that range; farm submission has no local deadline.
+COMMAND_TIMEOUT = 1200
+REQUEST_WAIT = float(os.environ.get("FM_LANE_REQUEST_WAIT", "360"))
 
 
 def fail(message):
@@ -135,7 +136,46 @@ def request(box, op, args):
             print(result.get("output", ""), end="")
             return int(result.get("code", 1))
         time.sleep(1)
-    fail(f"lane request {ident} timed out; keep the request file for firstmate to inspect")
+    print(f"pending: lane request {ident}; run {box / 'fm-lane-workspace-bridge.py'} lookup {ident} for its final answer")
+    return 0
+
+
+def lookup(box, ident):
+    box = Path(box).resolve(strict=True)
+    if not re.fullmatch(r"[a-f0-9]{32}", ident):
+        fail("invalid lane request id")
+    response = box / "responses" / f"{ident}.json"
+    request_file = box / "requests" / f"{ident}.json"
+    if response.exists():
+        plain_file(response)
+        result = json.loads(response.read_text())
+        request_file.unlink(missing_ok=True)
+        response.unlink()
+        print(result.get("output", ""), end="")
+        return int(result.get("code", 1))
+    if not request_file.exists():
+        fail(f"unknown lane request {ident}")
+    plain_file(request_file)
+    print(f"pending: lane request {ident}")
+    return 0
+
+
+def farm_requests(code, env, root):
+    result = subprocess.run([sys.executable, str(code / "fm-test-service.py"), "status", "--json", "--no-probe"],
+                            cwd=root, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+    if result.returncode:
+        fail(f"test-service status failed: {result.stderr.strip()}")
+    payload = json.loads(result.stdout)
+    if not isinstance(payload, dict) or not isinstance(payload.get("requests"), list):
+        fail("test-service status did not return a request list")
+    return payload["requests"]
+
+
+def matching_requests(rows, project, task, sha, harnesses):
+    return [row for row in rows if isinstance(row, dict) and row.get("project") == project
+            and row.get("task") == task and row.get("original_sha", row.get("sha")) == sha
+            and isinstance(row.get("options"), dict)
+            and row["options"].get("harnesses", []) == harnesses]
 
 
 def inside_exchange(root, task, value):
@@ -166,8 +206,20 @@ def command(home, task, root, op, args):
             fail("ensure-agents takes no arguments")
         argv = [str(code / "fm-ensure-agents-md.sh"), "."]
     elif op == "test-service":
-        if len(args) < 3 or args[0] != "submit" or not re.fullmatch(r"[A-Za-z0-9_-]+", args[1]):
-            fail("test-service supports submit only")
+        if len(args) < 2 or args[0] not in {"submit", "lookup"} or not re.fullmatch(r"[A-Za-z0-9_-]+", args[1]):
+            fail("test-service supports submit and lookup")
+        if args[0] == "lookup":
+            if len(args) != 3 or not re.fullmatch(r"[a-f0-9]{40}", args[2]):
+                fail("test-service lookup expects project and full SHA")
+            # Lookup shows every harness for this task and SHA, including a late submit.
+            rows = [row for row in farm_requests(code, env, root) if isinstance(row, dict)
+                    and row.get("project") == args[1] and row.get("task") == task
+                    and row.get("original_sha", row.get("sha")) == args[2]]
+            return {"code": 0, "output": json.dumps([{"id": row.get("id"), "state": row.get("state"),
+                                                       "harnesses": (row.get("options") or {}).get("harnesses", [])}
+                                                      for row in rows]) + "\n"}
+        if len(args) < 3:
+            fail("test-service submit needs a workspace receipt")
         options = args[2:]
         if "--receipt" not in options or options.count("--receipt") != 1:
             fail("test-service request needs one workspace receipt")
@@ -178,6 +230,11 @@ def command(home, task, root, op, args):
         if any(value in {"--task", "--project"} or value.startswith(("--task=", "--project=", "--receipt=")) for value in options):
             fail("test-service request override or compact receipt option is refused")
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        harnesses = [options[index + 1] for index, value in enumerate(options[:-1]) if value == "--harness"]
+        active = matching_requests(farm_requests(code, env, root), args[1], task, sha, harnesses)
+        active = [row for row in active if row.get("state") in {"queued", "running", "waiting"}]
+        if active:
+            return {"code": 1, "output": f"duplicate test-service submit refused: existing request {active[-1].get('id')} is {active[-1].get('state')}\n"}
         argv = [sys.executable, str(code / "fm-test-service.py"), "submit", args[1], str(root), sha, "--task", task, *options]
     elif op == "landing-queue":
         if not args or args[0] not in {"status", "ready", "receipt", "gate", "fail"}:
@@ -198,8 +255,14 @@ def command(home, task, root, op, args):
         argv = [str(code / "fm-landing-queue.sh"), args[0], task, "--project", str(root), *args[1:]]
     else:
         fail("unsupported lane request")
-    run = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
-    return {"code": run.returncode, "output": (run.stdout + run.stderr)[:100_000]}
+    run = subprocess.run(argv, cwd=root, env=env, capture_output=True, text=True,
+                         timeout=None if op in {"test-service", "addon-guard"} else COMMAND_TIMEOUT)
+    output = (run.stdout + run.stderr)[:100_000]
+    if op == "addon-guard" and args[0] in {"lane-rebase", "reset"}:
+        branch = subprocess.run(["git", "branch", "--show-current"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        output += f"branch={branch} head={head}\n"
+    return {"code": run.returncode, "output": output}
 
 
 def task_lock(home, task):
@@ -321,8 +384,12 @@ def main():
     if len(sys.argv) < 2:
         fail(__doc__)
     verb = sys.argv[1]
-    if Path(__file__).resolve().parent.parent.name == ".firstmate" and verb != "request":
-        fail("workspace copy supports request only")
+    if Path(__file__).resolve().parent.parent.name == ".firstmate" and verb not in {"request", "lookup"}:
+        fail("workspace copy supports request and lookup only")
+    if verb == "lookup":
+        if len(sys.argv) != 3:
+            fail("lookup requires one request id")
+        return lookup(Path(__file__).resolve().parent, sys.argv[2])
     if verb == "request":
         if len(sys.argv) < 3:
             fail("request requires an operation")

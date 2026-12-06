@@ -112,6 +112,98 @@ if python3 "$bridge" serve "$watch_home" '../escape' "$worker" > "$tmp/serve-bad
 fi
 grep -q 'invalid lane task id' "$tmp/serve-bad.out" || fail "serve refusal omitted its reason"
 
+# The controller uses real bridge entry points while a delayed local farm
+# client models the late answer; the request endpoint runs from a Git worktree.
+late_code="$tmp/late-code"
+mkdir -p "$late_code"
+cp "$bridge" "$late_code/fm-lane-workspace-bridge.py"
+cat > "$late_code/fm-test-service.py" <<'PY'
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+status = Path(os.environ["FAKE_FARM_STATUS"])
+if sys.argv[1] == "status":
+    print(status.read_text())
+elif sys.argv[1] == "submit":
+    project, root, sha = sys.argv[2:5]
+    task = sys.argv[sys.argv.index("--task") + 1]
+    harnesses = [sys.argv[i + 1] for i, value in enumerate(sys.argv[:-1]) if value == "--harness"]
+    status.write_text(json.dumps({"requests": [{"id": "farm-late-1", "project": project,
+        "task": task, "original_sha": sha, "state": "running", "options": {"harnesses": harnesses}}]}))
+    time.sleep(3)
+    print("farm-late-1")
+else:
+    sys.exit(2)
+PY
+cat > "$late_code/fm-playbot-lanes.mjs" <<'JS'
+import { execFileSync } from 'node:child_process';
+await new Promise((resolve) => setTimeout(resolve, 3000));
+execFileSync('git', ['rebase', process.argv.at(-1)]);
+console.log('lane-rebase completed');
+JS
+late_home="$tmp/late-home"
+mkdir -p "$late_home/state" "$late_home/data"
+late_status="$tmp/late-status.json"
+printf '%s\n' '{"requests":[]}' > "$late_status"
+python3 "$late_code/fm-lane-workspace-bridge.py" prepare "$late_home" late "$worker" > /dev/null
+late_box="$worker/.firstmate/late"
+export FAKE_FARM_STATUS="$late_status" FM_LANE_REQUEST_WAIT=1
+(cd "$worker" && python3 .firstmate/late/fm-lane-workspace-bridge.py request test-service submit fixture-suite --harness trace.sh --receipt .firstmate/late/receipts/suite.receipt > "$tmp/late-submit.out") &
+submit_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(find "$late_box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 1 ] && break
+  sleep 1
+done
+python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worker" > "$tmp/late-serve.out" &
+serve_pid=$!
+wait "$submit_pid" || fail "late submit reported failure"
+grep -q '^pending: lane request ' "$tmp/late-submit.out" || fail "late submit lacked pending lookup"
+late_id=$(basename "$(find "$late_box/requests" -maxdepth 1 -name '*.json' | head -1)" .json)
+wait "$serve_pid" || fail "late submit controller failed"
+(cd "$worker" && python3 .firstmate/late/fm-lane-workspace-bridge.py lookup "$late_id") > "$tmp/late-result.out"
+grep -q 'farm-late-1' "$tmp/late-result.out" || fail "late submit lookup lost the farm id"
+sha=$(git -C "$worker" rev-parse HEAD)
+export FM_LANE_REQUEST_WAIT=3
+(cd "$worker" && python3 .firstmate/late/fm-lane-workspace-bridge.py request test-service lookup fixture-suite "$sha" > "$tmp/farm-lookup.out") &
+lookup_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(find "$late_box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 1 ] && break
+  sleep 1
+done
+python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worker" > /dev/null
+wait "$lookup_pid" || fail "task and SHA lookup failed"
+grep -q 'farm-late-1' "$tmp/farm-lookup.out" || fail "task and SHA lookup lost the farm id: $(cat "$tmp/farm-lookup.out")"
+(cd "$worker" && python3 .firstmate/late/fm-lane-workspace-bridge.py request test-service submit fixture-suite --harness trace.sh --receipt .firstmate/late/receipts/suite.receipt > "$tmp/duplicate.out") &
+duplicate_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(find "$late_box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 1 ] && break
+  sleep 1
+done
+python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worker" > /dev/null
+if wait "$duplicate_pid"; then
+  fail "duplicate submit succeeded"
+fi
+grep -q 'existing request farm-late-1' "$tmp/duplicate.out" || fail "duplicate submit was not refused with farm id"
+export FM_LANE_REQUEST_WAIT=1
+(cd "$worker" && python3 .firstmate/late/fm-lane-workspace-bridge.py request addon-guard lane-rebase "$landing" > "$tmp/late-rebase.out") &
+rebase_pid=$!
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  [ "$(find "$late_box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 1 ] && break
+  sleep 1
+done
+python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worker" > "$tmp/rebase-serve.out" &
+serve_pid=$!
+wait "$rebase_pid" || fail "late rebase reported failure"
+grep -q '^pending: lane request ' "$tmp/late-rebase.out" || fail "late rebase lacked pending lookup"
+rebase_id=$(basename "$(find "$late_box/requests" -maxdepth 1 -name '[a-f0-9]*.json' | head -1)" .json)
+wait "$serve_pid" || fail "late rebase controller failed"
+(cd "$worker" && python3 .firstmate/late/fm-lane-workspace-bridge.py lookup "$rebase_id") > "$tmp/rebase-result.out"
+grep -q "branch=lane head=$sha" "$tmp/rebase-result.out" || fail "late rebase lookup omitted final branch and head"
+unset FAKE_FARM_STATUS FM_LANE_REQUEST_WAIT
+
 mkdir -p "$tmp/testfarm/compat"
 cat > "$tmp/testfarm/compat/fm-test-service.py" <<'PY'
 #!/usr/bin/env python3
@@ -140,10 +232,13 @@ assert not re.search(absolute, text)
 PY
   grep -q "\.firstmate/brief-$mode/status.log" "$file" || fail "$mode lane brief lacks its workspace status path"
   grep -q 'request test-service submit fixture-suite' "$file" || fail "$mode lane brief omitted its workspace service request"
+  if [ "$mode" = direct-PR ]; then
+    grep -q 'request test-service lookup <project> <full-sha>' "$file" || fail "lane brief omitted the farm lookup path"
+  fi
 done
 if FM_HOME="$home" "$ROOT/bin/fm-brief.sh" brief-herdr fixture --mode direct-PR --lane --landing-branch main --herdr-lab --no-template fixture > "$tmp/herdr.out" 2>&1; then
   fail "lane brief allowed an outside-workspace Herdr helper"
 fi
 grep -q 'workspace exchange' "$tmp/herdr.out" || fail "Herdr refusal omitted the workspace reason"
 
-pass "lane workspace exchange: 2 status lines and 3 files collected; base and UID checks ran on the real worktree; a live watcher answered a request without the check sweep; bad request, bad serve task, and symlink rejected; 3 lane modes stay workspace-local"
+pass "lane workspace exchange: late submit and rebase answers remain discoverable; active duplicate refused with farm id; base, UID, watcher, safety, and lane brief paths pass"

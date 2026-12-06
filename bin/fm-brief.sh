@@ -1077,7 +1077,7 @@ if [ -n "$TEST_SERVICE_PROJECT" ]; then
     TEST_SERVICE_RECEIPT="$LANE_BOX/receipts/suite.receipt"
     TEST_SERVICE_COMMAND="$LANE_REQUEST test-service submit $TEST_SERVICE_PROJECT"
     TEST_SERVICE_DOC='Firstmate runs the service request from its controller and collects the receipt into this workspace exchange.'
-    TEST_SERVICE_MESSAGE='firstmate sends the request id and final result through this Playbot chat.'
+    TEST_SERVICE_MESSAGE='firstmate sends the request id and final result through this Playbot chat. If the bridge prints pending, use its lookup command with the printed bridge request id until the final answer arrives; request test-service lookup <project> <full-sha> lists farm ids and states for this task and SHA. Never resubmit a pending request.'
   fi
   TEST_SERVICE_RECEIPT_ARG=$(shell_quote "$TEST_SERVICE_RECEIPT")
   TEST_SERVICE_OPENING="When this ship's test step calls for the full suite and device play-through, commit the exact version first, then submit through the Firstmate test service with explicit FM_HOME."
