@@ -126,7 +126,12 @@ from pathlib import Path
 
 status = Path(os.environ["FAKE_FARM_STATUS"])
 if sys.argv[1] == "status":
-    print(status.read_text())
+    if "--no-probe" in sys.argv:
+        print("abc queued")
+    elif sys.argv[2:] == ["--json"]:
+        print(status.read_text())
+    else:
+        sys.exit(2)
 elif sys.argv[1] == "submit":
     project, root, sha = sys.argv[2:5]
     task = sys.argv[sys.argv.index("--task") + 1]
@@ -148,6 +153,22 @@ late_home="$tmp/late-home"
 mkdir -p "$late_home/state" "$late_home/data"
 late_status="$tmp/late-status.json"
 printf '%s\n' '{"requests":[]}' > "$late_status"
+export FAKE_FARM_STATUS="$late_status"
+python3 "$late_code/fm-test-service.py" status --json --no-probe > "$tmp/text-status.out"
+python3 "$late_code/fm-test-service.py" status --json > "$tmp/json-status.out"
+python3 - "$tmp/text-status.out" "$tmp/json-status.out" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+try:
+    json.loads(Path(sys.argv[1]).read_text())
+except json.JSONDecodeError:
+    pass
+else:
+    raise AssertionError("plain status unexpectedly parsed as JSON")
+assert json.loads(Path(sys.argv[2]).read_text()) == {"requests": []}
+PY
 python3 "$late_code/fm-lane-workspace-bridge.py" prepare "$late_home" late "$worker" > /dev/null
 late_box="$worker/.firstmate/late"
 export FAKE_FARM_STATUS="$late_status" FM_LANE_REQUEST_WAIT=1

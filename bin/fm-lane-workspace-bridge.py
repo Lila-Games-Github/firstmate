@@ -161,7 +161,7 @@ def lookup(box, ident):
 
 
 def farm_requests(code, env, root):
-    result = subprocess.run([sys.executable, str(code / "fm-test-service.py"), "status", "--json", "--no-probe"],
+    result = subprocess.run([sys.executable, str(code / "fm-test-service.py"), "status", "--json"],
                             cwd=root, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
     if result.returncode:
         fail(f"test-service status failed: {result.stderr.strip()}")
