@@ -4455,7 +4455,7 @@ tasks-axi show fm-lane-identity --file "$FM_HOME_FIXTURE/data/backlog.md" > "$FI
   || fail "could not read engine-refused lane backlog"
 assert_grep 'state: queued' "$FIXTURE_ROOT/lane-engine-refused.out" "engine-refused dispatch changed the lane backlog"
 pass "fm-playbot-lanes: engine refusal precedes lane creation and leaves task identity untouched"
-out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"landingBranch\":\"main\",\"project\":$worker_json,\"newWorkspace\":{\"branch\":\"fm-lane-identity\"},\"title\":\"Lane identity\",\"message\":\"Do the lane task\",\"taskId\":\"fm-lane-identity\",\"mode\":\"no-mistakes\"}")
+out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"landingBranch\":\"main\",\"project\":$worker_json,\"newWorkspace\":{\"branch\":\"fm-lane-identity\"},\"title\":\"Lane identity\",\"message\":\"Do the lane task\",\"taskId\":\"fm-lane-identity\",\"mode\":\"no-mistakes\",\"routingRule\":\"example lane rule\",\"routingReason\":\"fixture resolved route\",\"model\":\"gpt-6-astra\",\"reasoningEffort\":\"medium\"}")
 OUT="$out" node --no-warnings <<'NODE' || fail "PL-021: brief/backlog dispatch without metadata failed to arm: $out"
 const value = JSON.parse(process.env.OUT).result.structuredContent;
 if (value.supervision.armed !== true) process.exit(1);
@@ -4474,6 +4474,9 @@ const meta = Object.fromEntries(fs.readFileSync(process.env.META, 'utf8').trim()
 if (meta.kind !== 'lane' || meta.playbot_thread !== process.env.THREAD || meta.playbot_workspace !== process.env.WORKSPACE) process.exit(1);
 if (meta.landing_branch !== 'main' || !meta.spawn_gen || !fs.existsSync(meta.worktree)) process.exit(1);
 if (meta.mode !== 'no-mistakes') process.exit(1);
+if (meta.routing_rule !== 'example lane rule' || meta.routing_reason !== 'fixture resolved route') process.exit(1);
+if (meta.routing_provider !== 'playbot' || meta.routing_harness !== 'playbot' || !/^\d+$/.test(meta.routing_started_at)) process.exit(1);
+if (meta.routing_model !== 'gpt-6-astra' || meta.routing_effort !== 'medium' || !meta.routing_instance_id) process.exit(1);
 NODE
 mkdir -p "$FIXTURE_ROOT/lane-append-meta"
 lane_append_meta="$FIXTURE_ROOT/lane-append-meta/fm-lane-identity.meta"

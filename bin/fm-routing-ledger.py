@@ -297,10 +297,60 @@ def parse_usage(path, harness, worktree):
     return {"source": str(path), "harness": harness, "models": sorted(models), "raw": totals} if totals else None
 
 
+def playbot_stores(meta):
+    desktop = Path(meta.get("playbot_desktop") or os.environ.get("PLAYBOT_DESKTOP_DIR")
+                   or Path.home() / ".config/@playbot/desktop") / "playbot.db"
+    harness = Path(meta.get("playbot_harness_home") or os.environ.get("PLAYBOT_HARNESS_HOME")
+                   or Path.home() / ".playbot/harness")
+    return desktop, harness / "state_5.sqlite", harness / "sessions"
+
+
+def playbot_session(meta, thread_id, session_id, model):
+    """Bind a Playbot session to its exact persisted chat and harness row."""
+    desktop, harness, sessions_root = playbot_stores(meta)
+    with closing(sqlite3.connect(desktop.as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT session_id, execution_model FROM workspace_threads WHERE id = ?",
+                         (thread_id,)).fetchone()
+    if not row or not row[0] or row[1] != model or (session_id and row[0] != session_id):
+        raise ValueError("Playbot thread row is missing or its session/model changed")
+    session_id = row[0]
+    with closing(sqlite3.connect(harness.as_uri() + "?mode=ro", uri=True)) as db:
+        usage = db.execute("SELECT rollout_path, tokens_used FROM threads WHERE id = ?",
+                           (session_id,)).fetchone()
+    if not usage or not isinstance(usage[1], int) or usage[1] <= 0:
+        raise ValueError("Playbot harness session row is missing or has no tokens")
+    rollout = Path(usage[0]).resolve()
+    archive_root = sessions_root.parent / "archived_sessions"
+    if not (sessions_root.resolve() in rollout.parents or archive_root.resolve() in rollout.parents) or rollout.suffix != ".jsonl" or not rollout.name.endswith(session_id + ".jsonl"):
+        raise ValueError("Playbot rollout path does not identify the bound session")
+    latest = None
+    for item in read_jsonl(rollout):
+        payload = item.get("payload")
+        if item.get("type") == "event_msg" and isinstance(payload, dict) and payload.get("type") == "token_count":
+            info = payload.get("info")
+            value = info.get("total_token_usage") if isinstance(info, dict) else None
+            if isinstance(value, dict):
+                latest = value
+    keys = ("input_tokens", "cached_input_tokens", "cache_write_input_tokens", "output_tokens", "reasoning_output_tokens")
+    if not latest or any(not isinstance(latest.get(key), int) or latest[key] < 0 for key in keys):
+        raise ValueError("Playbot rollout has no complete token split")
+    if latest["input_tokens"] + latest["output_tokens"] != usage[1]:
+        raise ValueError("Playbot rollout token split does not reconcile to harness tokens_used")
+    return {"source": str(rollout), "harness": "playbot", "models": [model],
+            "raw": {**{key: latest[key] for key in keys}, "tokens_used": usage[1],
+                    "cache_write_tokens": latest["cache_write_input_tokens"]}}
+
+
 def cost(meta, started):
     harnesses = set(meta.get("routing_harness_history", meta.get("harness", "")).split(","))
     sessions = []
     seen = set()
+    if meta.get("kind") == "lane":
+        try:
+            sessions.append(playbot_session(meta, meta["playbot_thread"], meta.get("playbot_session"), meta["routing_model"]))
+        except (KeyError, OSError, sqlite3.Error, ValueError) as error:
+            return {"sessions": [], "usd_estimate": None, "reason": "Playbot session unreadable: %s" % error}
+        harnesses = set()
     for harness in harnesses:
         for path in session_paths(meta, started, harness):
             if path in seen:
@@ -326,8 +376,9 @@ def cost(meta, started):
             model = session["models"][0]
             rate = prices["models"][model]
             uncached = raw.get("input_tokens", 0)
-            if session["harness"] == "codex":
-                uncached = max(0, uncached - raw.get("cached_input_tokens", 0))
+            if session["harness"] in ("codex", "playbot"):
+                uncached = max(0, uncached - raw.get("cached_input_tokens", 0)
+                               - (raw.get("cache_write_tokens", 0) if session["harness"] == "playbot" else 0))
             session["usd_estimate"] = round((
                 uncached * rate["input"] + raw.get("cached_input_tokens", 0) * rate["cached_input"]
                 + max(0, raw.get("cache_write_tokens", 0) - raw.get("cache_write_1h_tokens", 0))
@@ -370,6 +421,7 @@ def record(args):
     selected, bind_reason = incarnation_candidates(candidates.get(args.id), start)
     row = {
         "schema": 1, "task_id": args.id, "instance_id": meta.get("routing_instance_id", meta.get("spawn_gen")),
+        "playbot_thread": meta.get("playbot_thread") if meta.get("kind") == "lane" else None,
         "project": meta.get("project"),
         "kind": meta.get("kind"), "delivery_mode": meta.get("mode"),
         "routing": {"rule": meta.get("routing_rule") or "unrecorded", "override_reason": meta.get("routing_reason"),
@@ -406,10 +458,54 @@ def record(args):
             unlock_ledger(stream)
 
 
+def untracked_playbot_rows(state, ledger_rows, from_date, to_date):
+    """Read chats outside this home's lane identities without changing either store."""
+    state = Path(state)
+    desktop, _, _ = playbot_stores({})
+    if not desktop.is_file():
+        raise ValueError("Playbot database is unreadable: %s" % desktop)
+    tracked = {row.get("playbot_thread") for file in state.glob("*.meta")
+               for row in [fields(file)] if row.get("kind") == "lane"}
+    tracked.update(row.get("playbot_thread") for row in ledger_rows)
+    tracked.update(row.get("task_id", "").removeprefix("playbot:") for row in ledger_rows
+                   if row.get("kind") == "playbot-untracked")
+    with closing(sqlite3.connect(desktop.as_uri() + "?mode=ro", uri=True)) as db:
+        chats = db.execute("SELECT t.id, t.session_id, t.execution_model, t.execution_reasoning_level, "
+                           "t.created_at, t.updated_at, p.name FROM workspace_threads t "
+                           "JOIN workspaces w ON w.id = t.workspace_id "
+                           "JOIN projects p ON p.id = w.project_id WHERE t.session_id IS NOT NULL").fetchall()
+    rows = []
+    for thread, session, model, effort, created, updated, project in chats:
+        if thread in tracked or not model or not session:
+            continue
+        start = timestamp(created)
+        end = timestamp(updated)
+        if start is None or end is None or not (from_date <= iso(start)[:10] <= to_date):
+            continue
+        meta = {"kind": "lane", "playbot_thread": thread, "routing_instance_id": session,
+                "routing_model": model, "routing_relaunches": "0"}
+        rows.append({"schema": 1, "task_id": "playbot:" + thread, "playbot_thread": thread,
+                     "instance_id": session, "project": project, "kind": "playbot-untracked",
+                     "routing": {"rule": "untracked-playbot-chat", "harness": "playbot", "model": model,
+                                 "effort": effort, "missing_reason": "chat never entered the lane dispatcher"},
+                     "started_at": iso(start), "ended_at": iso(end),
+                     "wall_seconds": round(end - start, 3),
+                     "outcome": {"landed": None, "method": "not-supervised"},
+                     "cost": cost(meta, start)})
+    return rows, len(chats)
+
+
 def summary(args):
     ledger = Path(args.data) / "routing-ledger.jsonl"
     candidates, _ = learning_candidates(args.state) if args.state else ({}, None)
     rows = [json.loads(line) for line in ledger.read_text().splitlines()] if ledger.is_file() else []
+    if args.include_playbot:
+        if not args.state:
+            raise ValueError("--include-playbot requires --state for lane identity exclusion")
+        extra, scanned = untracked_playbot_rows(args.state, rows, args.from_date, args.to_date)
+        rows.extend(extra)
+        print("# Playbot chats scanned=%d untracked_in_window=%d priced=%d" %
+              (scanned, len(extra), sum(item["cost"]["usd_estimate"] is not None for item in extra)))
     starts = {}
     for row in rows:
         start = timestamp(row.get("started_at"))
@@ -431,7 +527,8 @@ def summary(args):
             groups.setdefault(row["routing"]["rule"], []).append(row)
     print("rule\ttasks\tlanded_share\tmedian_rounds\trejected_or_corrected\tcost_coverage\tmedian_cost_usd\tcost_per_landing_usd")
     for rule, rows in sorted(groups.items()):
-        landed = sum(x["outcome"]["landed"] for x in rows)
+        landed = sum(x["outcome"]["landed"] is True for x in rows)
+        observed = sum(x["outcome"]["landed"] is not None for x in rows)
         costs = [x["cost"]["usd_estimate"] for x in rows]
         known = [x for x in costs if x is not None]
         rounds = [x.get("validation_rounds") for x in rows if isinstance(x.get("validation_rounds"), int)]
@@ -443,7 +540,8 @@ def summary(args):
             flagged += any(x["outcome"].get(key) is True or later[key] is True for key in SIGNALS.values())
         median = lambda values: format(statistics.median(values), "g") if values else "null"
         per_landing = str(round(sum(known) / landed, 8)) if landed and len(known) == len(rows) else "null"
-        print(f"{rule}\t{len(rows)}\t{landed / len(rows):.3f}\t{median(rounds)}\t{flagged}\t{len(known)}/{len(rows)}\t{median(known)}\t{per_landing}")
+        share = f"{landed / observed:.3f}" if observed else "null"
+        print(f"{rule}\t{len(rows)}\t{share}\t{median(rounds)}\t{flagged}\t{len(known)}/{len(rows)}\t{median(known)}\t{per_landing}")
 
 
 def main():
@@ -459,6 +557,7 @@ def main():
     view.add_argument("--state")
     view.add_argument("--from", dest="from_date", required=True)
     view.add_argument("--to", dest="to_date", required=True)
+    view.add_argument("--include-playbot", action="store_true", help="Include read-only Playbot chats absent from lane identities")
     args = parser.parse_args()
     (record if args.command == "record" else summary)(args)
 
