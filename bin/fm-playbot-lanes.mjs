@@ -6117,9 +6117,14 @@ async function ensureTerminalLaneIdentity(taskId, worker, landingBranch, mode, c
     const root = workspace.roots.find((candidate) => candidate.projectRootId === project.defaultWorkingRootId) ?? workspace.roots[0];
     const projectRoot = project.roots.find((candidate) => candidate.id === root?.projectRootId);
     if (!root || !projectRoot) throw new Error("lane workspace has no registered project root");
+    const persisted = threadRowById(worker.thread_id);
+    const started = persisted && Date.parse(persisted.created_at);
+    if (!persisted || persisted.workspace_id !== worker.workspace_id || persisted.project_id !== worker.project_id
+      || (!Number.isFinite(started) && !extraFields.ticket_id)) throw new Error("lane routing facts are missing from the persisted Playbot thread row");
+    const generation = `s${Date.now()}.${process.pid}.${crypto.randomBytes(16).toString("hex")}`;
     const fields = {
       kind: "lane",
-      spawn_gen: `s${Date.now()}.${process.pid}.${crypto.randomBytes(16).toString("hex")}`,
+      spawn_gen: generation,
       playbot_project: worker.project_id,
       playbot_workspace: worker.workspace_id,
       playbot_branch: root.branch,
@@ -6130,6 +6135,14 @@ async function ensureTerminalLaneIdentity(taskId, worker, landingBranch, mode, c
       worktree: supervisionPath(root.path, "lane workspace root"),
       landing_branch: landingBranch ?? projectRoot.defaultBranch,
       mode: explicitLaneMode("dispatch", mode),
+      routing_rule: extraFields.routing_rule ?? "manual",
+      routing_reason: extraFields.routing_reason ?? "lane dispatch supplied no routing reason",
+      routing_provider: "playbot",
+      routing_harness: "playbot",
+      routing_model: persisted.execution_model ?? "unknown-not-persisted",
+      routing_effort: persisted.execution_reasoning_level ?? "unknown-not-persisted",
+      ...(Number.isFinite(started) ? { routing_started_at: String(Math.floor(started / 1000)) } : {}),
+      routing_instance_id: generation,
       ...extraFields,
     };
     if (Object.values(fields).some((value) => typeof value !== "string" || !value || /[\0\r\n]/.test(value))) {
@@ -7354,7 +7367,7 @@ function toolDefinitions() {
     {
       name: "dispatch",
       description: `Resolve or create a worker chat by project and send the task, optionally creating an isolated workspace first. Optional model and reasoningEffort apply only when a chat is created, select one catalog-validated profile for both linked planning and execution modes, and are refused if dispatch resolves an existing chat; model alone uses its catalog default effort, reasoningEffort requires model, and omitting or nulling both preserves Playbot's default. Dispatch returns workspace.roots with branch names read back from Playbot registration, so callers can regenerate a named lane brief when newWorkspace.branch was ignored. Marked lane briefs with concrete numbers or one-way actions receive one cheap-model fresh-reader check before creation or send; a finding refuses unless freshReaderOverrideReason supplies a recorded reason. Marked ordinary crewmate briefs are refused before creation or send; unmarked custom/legacy messages remain supported. A created worker's returned thread reports the model and effort read back from Playbot state, never the requested values by assumption, and when that read-back differs from the requested profile dispatch refuses before sending, naming the created chat so it can be archived or sent deliberately. Legacy threads:openThread Playbots explicitly refuse profile selection. Reports the same delivery verdict as send_message, so a task Playbot is only holding is never reported as delivered. force=true has the same exact-message steering semantics when dispatch resolves an existing busy chat; a new or idle chat normally needs no promotion. A Playbot-chat caller also receives a routed Stop-hook wake. An external-terminal caller has no push path, so this call arms that worker's firstmate watcher poll itself rather than asking the caller to remember to: it writes and registers state/<taskId>.check.sh, which fires when the worker parks on a card or stops and stays silent while it works. The result's supervision block reports which path was taken and, when arming failed, says so instead of leaving an unwatched worker looking supervised.`,
-      inputSchema: object({ engineDependent: boolean("Require confirmed Godot engine readiness before sending; defaults true, false explicitly declares file-only work", true), requiresGraphicalCapture: boolean("Require the routed engine session to be able to supply rendered editor screenshots; defaults false, and an observed headless session refuses the dispatch before sending because its display driver cannot capture", false), project: string("Worker project id, root path, or unique project name"), workspace: string("Optional worker workspace id, path, or name; omit to resolve the thread anywhere in the project's active workspaces"), newWorkspace: newWorkspace(), landingBranch: string("Explicit branch the new workspace's work must land on; required with newWorkspace and rejected without it"), mode: { type: "string", enum: LANE_DELIVERY_MODES, description: "Delivery mode recorded on the firstmate lane task identity this taskId arms; required when taskId arms one and rejected otherwise. local-only is the only mode fm-merge-local.sh will land; no-mistakes and direct-PR lanes ship through their own existing pipelines." }, thread: string("Optional existing worker thread id, session id, or exact title"), title: string("Title when a worker chat must be created"), message: string("Task to send"), freshReaderOverrideReason: string("Explicit reason to override and record a fresh-reader finding"), taskId: { description: "Firstmate task id the armed watcher poll is keyed on; missing, null, or non-string values use the worker's workspace id, which arms the poll but leaves task teardown unable to retire it", type: ["string", "null", "number", "boolean", "object", "array"] }, force: boolean("Promote this exact task into a resolved existing worker's active turn instead of leaving it queued; Playbot 0.95.x only", false), approvalMode: { type: "string", enum: ["default", "auto-review", "full-access"], default: "full-access" }, planMode: boolean("Create a new worker in Plan mode", false), model: nullableString("Optional model slug from Playbot's model catalog; only used when creating a chat, null is treated as omitted"), reasoningEffort: nullableString("Optional reasoning level supported by model; requires model and a newly created chat, null uses the model's catalog default") }, ["project", "message"]),
+      inputSchema: object({ engineDependent: boolean("Require confirmed Godot engine readiness before sending; defaults true, false explicitly declares file-only work", true), requiresGraphicalCapture: boolean("Require the routed engine session to be able to supply rendered editor screenshots; defaults false, and an observed headless session refuses the dispatch before sending because its display driver cannot capture", false), project: string("Worker project id, root path, or unique project name"), workspace: string("Optional worker workspace id, path, or name; omit to resolve the thread anywhere in the project's active workspaces"), newWorkspace: newWorkspace(), landingBranch: string("Explicit branch the new workspace's work must land on; required with newWorkspace and rejected without it"), mode: { type: "string", enum: LANE_DELIVERY_MODES, description: "Delivery mode recorded on the firstmate lane task identity this taskId arms; required when taskId arms one and rejected otherwise. local-only is the only mode fm-merge-local.sh will land; no-mistakes and direct-PR lanes ship through their own existing pipelines." }, thread: string("Optional existing worker thread id, session id, or exact title"), title: string("Title when a worker chat must be created"), message: string("Task to send"), routingRule: string("Resolved rule for a named firstmate lane; defaults to manual when omitted"), routingReason: string("Reason for the lane routing choice; omission is recorded"), freshReaderOverrideReason: string("Explicit reason to override and record a fresh-reader finding"), taskId: { description: "Firstmate task id the armed watcher poll is keyed on; missing, null, or non-string values use the worker's workspace id, which arms the poll but leaves task teardown unable to retire it", type: ["string", "null", "number", "boolean", "object", "array"] }, force: boolean("Promote this exact task into a resolved existing worker's active turn instead of leaving it queued; Playbot 0.95.x only", false), approvalMode: { type: "string", enum: ["default", "auto-review", "full-access"], default: "full-access" }, planMode: boolean("Create a new worker in Plan mode", false), model: nullableString("Optional model slug from Playbot's model catalog; only used when creating a chat, null is treated as omitted"), reasoningEffort: nullableString("Optional reasoning level supported by model; requires model and a newly created chat, null uses the model's catalog default") }, ["project", "message"]),
     },
     {
       name: "list_lanes",
@@ -7798,7 +7811,10 @@ async function handleTool(name, args = {}, callerMode = "mcp") {
     const armingBaseline = caller ? null : supervisionArmingBaseline(worker);
     if (laneIdentityHome) {
       try {
-        await ensureTerminalLaneIdentity(requestedTaskId, worker, landingBranch, args.mode, laneCapture);
+        await ensureTerminalLaneIdentity(requestedTaskId, worker, landingBranch, args.mode, laneCapture, {
+          routing_rule: args.routingRule || "manual",
+          routing_reason: args.routingReason || "lane dispatch supplied no routing reason",
+        });
         const state = supervisionStateDir();
         const meta = laneMeta(path.join(state, `${requestedTaskId}.meta`));
         if (meta.kind === "lane") laneWorkspaceBridge("prepare", state, requestedTaskId, meta.worktree);

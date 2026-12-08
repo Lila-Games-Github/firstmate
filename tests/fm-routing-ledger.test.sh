@@ -230,3 +230,56 @@ out=$(python3 "$TOOL" summary --data "$LAB/data-live" --state "$LAB/state" --fro
 printf '%s\n' "$out" | grep -F $'rule_live\t1\t1.000\tnull\t0\t' >/dev/null \
   || fail "summary bound a running incarnation's candidate to the earlier ledger row: $out"
 pass "A running incarnation bounds the earlier row's learning-candidate join"
+
+# A lane and an ad-hoc chat share the same read-only Playbot stores.
+mkdir -p "$LAB/playbot-desktop" "$LAB/playbot-harness/sessions/2026/12/01"
+PLAYBOT_DESKTOP_DIR="$LAB/playbot-desktop" PLAYBOT_HARNESS_HOME="$LAB/playbot-harness" python3 - "$LAB" <<'PY'
+import json, os, pathlib, sqlite3, sys
+root = pathlib.Path(sys.argv[1])
+desktop = pathlib.Path(os.environ['PLAYBOT_DESKTOP_DIR'])
+harness = pathlib.Path(os.environ['PLAYBOT_HARNESS_HOME'])
+with sqlite3.connect(desktop / 'playbot.db') as db:
+    db.executescript('CREATE TABLE projects (id TEXT, name TEXT); CREATE TABLE workspaces (id TEXT, project_id TEXT); CREATE TABLE workspace_threads (id TEXT, workspace_id TEXT, session_id TEXT, execution_model TEXT, execution_reasoning_level TEXT, created_at TEXT, updated_at TEXT);')
+    db.execute("INSERT INTO projects VALUES ('p','example')")
+    db.execute("INSERT INTO workspaces VALUES ('w','p')")
+    db.executemany('INSERT INTO workspace_threads VALUES (?,?,?,?,?,?,?)', [('lane-thread','w','lane-session','gpt-6.2-sol','medium','2026-12-01T00:00:00Z','2026-12-01T00:10:00Z'), ('adhoc-thread','w','adhoc-session','gpt-6.1-terra','high','2026-12-01T01:00:00Z','2026-12-01T01:10:00Z')])
+with sqlite3.connect(harness / 'state_5.sqlite') as db:
+    db.execute('CREATE TABLE threads (id TEXT, rollout_path TEXT, tokens_used INTEGER)')
+    for ident in ('lane-session','adhoc-session'):
+        rollout = harness / 'sessions/2026/12/01' / ('rollout-2026-12-01T00-00-00-' + ident + '.jsonl')
+        rollout.write_text(json.dumps({'type':'event_msg','payload':{'type':'token_count','info':{'total_token_usage':{'input_tokens':1000,'cached_input_tokens':200,'cache_write_input_tokens':300,'output_tokens':100,'reasoning_output_tokens':20}}}})+'\n')
+        db.execute('INSERT INTO threads VALUES (?,?,?)',(ident,str(rollout),1100))
+PY
+cat > "$LAB/state/playbot-lane.meta" <<EOF
+kind=lane
+project=$LAB/project
+worktree=$LAB/wt
+mode=direct-PR
+routing_rule=rule_playbot
+routing_reason=fixture
+routing_provider=playbot
+routing_harness=playbot
+routing_model=gpt-6.2-sol
+routing_effort=medium
+routing_started_at=1796083200
+routing_instance_id=lane-session
+playbot_thread=lane-thread
+playbot_desktop=$LAB/playbot-desktop
+playbot_harness_home=$LAB/playbot-harness
+EOF
+PLAYBOT_DESKTOP_DIR="$LAB/playbot-desktop" PLAYBOT_HARNESS_HOME="$LAB/playbot-harness" record playbot-lane
+jq -e 'select(.task_id == "playbot-lane") | .cost.sessions[0].raw.tokens_used == 1100 and .cost.sessions[0].raw.cache_write_input_tokens == 300 and .cost.usd_estimate == 0.00277' "$LAB/data/routing-ledger.jsonl" >/dev/null || fail "lane cost did not use bound Playbot tokens and split"
+summary=$(PLAYBOT_DESKTOP_DIR="$LAB/playbot-desktop" PLAYBOT_HARNESS_HOME="$LAB/playbot-harness" python3 "$TOOL" summary --data "$LAB/data" --state "$LAB/state" --from 2026-12-01 --to 2026-12-01 --include-playbot)
+printf '%s\n' "$summary" | grep -F 'Playbot chats scanned=2 untracked_in_window=1 priced=1' >/dev/null || fail "ad-hoc chat was missing or lane duplicated: $summary"
+# Missing persisted row is a required refusal, never a guessed cost.
+sed 's/playbot_thread=lane-thread/playbot_thread=missing-thread/' "$LAB/state/playbot-lane.meta" > "$LAB/state/playbot-bad.meta"
+PLAYBOT_DESKTOP_DIR="$LAB/playbot-desktop" PLAYBOT_HARNESS_HOME="$LAB/playbot-harness" record playbot-bad
+jq -e 'select(.task_id == "playbot-bad") | .cost.usd_estimate == null and (.cost.reason | contains("thread row is missing"))' "$LAB/data/routing-ledger.jsonl" >/dev/null || fail "missing Playbot thread row was priced"
+pass "Playbot lane cost and ad-hoc inventory bind real reader entry points to exact rows"
+if PLAYBOT_DESKTOP_DIR="$LAB/missing-playbot-desktop" PLAYBOT_HARNESS_HOME="$LAB/playbot-harness" \
+    python3 "$TOOL" summary --data "$LAB/data" --state "$LAB/state" --from 2026-12-01 --to 2026-12-01 --include-playbot \
+    > "$LAB/unreadable-playbot.out" 2>&1; then
+  fail "unreadable Playbot database was accepted by ad-hoc inventory"
+fi
+grep -F 'Playbot database is unreadable' "$LAB/unreadable-playbot.out" >/dev/null || fail "unreadable Playbot DB refusal lacked its cause"
+pass "Ad-hoc inventory refuses an unreadable Playbot database"

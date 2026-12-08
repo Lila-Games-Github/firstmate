@@ -302,6 +302,8 @@ Dispatch and teardown follow the controller's backlog policy; manual mode leaves
 A failed backlog start removes the provisional identity so retry must complete the transition before sending.
 Lane teardown delivers any parent-channel outcome before removing records and clears task runtime files through the shared teardown cleanup.
 The lane metadata and read mechanics are owned by [bin/fm-playbot-lanes.mjs](../bin/fm-playbot-lanes.mjs).
+For a named lane, `dispatch` accepts `routingRule` and `routingReason` from the resolved intake and records the model, effort, and start time read back from Playbot's persisted chat row.
+The routing ledger prices the lane's bound harness session at teardown and `summary --include-playbot --state <state-dir>` includes chats outside lane identities through read-only Playbot stores.
 
 `taskId` is optional and the workspace id is used when it is absent, so `dispatch` still attempts to arm the poll; a workspace-keyed poll is not retired by firstmate's task teardown and the result says so.
 A `taskId` that is not a string is treated as absent and takes that same fallback, because coercing one would key the poll on a name no teardown matches.
