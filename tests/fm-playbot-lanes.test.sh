@@ -1656,6 +1656,9 @@ async function electronInvoke(channel, payload, computer) {
   fs.appendFileSync(callsFile, `${JSON.stringify({ channel, payload, computer })}\n`);
   const mode = currentMode();
   const current = mode === 'current' || mode === 'computer';
+  if (mode === 'computer-stack' && /^mcpServers:/.test(channel) && computer?.computer !== 'this') {
+    throw new Error(`${channel} names no computer.`);
+  }
   if (mode.startsWith('computer') && (channel.startsWith('threads:') || channel.startsWith('workspace:')) && computer?.computer !== 'this') {
     if (channel === 'threads:launch') throw new Error('threads:launch names no computer.');
     throw new Error(`${channel} names no computer.`);
@@ -1764,7 +1767,7 @@ async function electronInvoke(channel, payload, computer) {
         snapshot: projected(snapshot),
       };
     }
-    if (/^(codex:)?mcpServers:(list|reload)$/.test(channel)) {
+    if (/^(codex:)?mcpServers:(list|reload|upsert)$/.test(channel)) {
       // Playbot 0.145.0 serves only the unprefixed channels; earlier builds
       // serve only the codex:-prefixed ones.
       const current = readFileOr(mcpChannelsFile, '') === 'current';
@@ -2051,7 +2054,12 @@ async function handleCdp(message) {
     const value = await vm.runInNewContext(`(async () => (${message.params.expression}))()`, sandbox);
     return { id: message.id, result: { result: { value } } };
   } catch (error) {
-    return { id: message.id, result: { exceptionDetails: { text: error instanceof Error ? error.message : String(error) } } };
+    const text = error instanceof Error ? error.message : String(error);
+    // Playbot 0.163 throws in the renderer, so CDP carries a stack description.
+    if (currentMode() === 'computer-stack') {
+      return { id: message.id, result: { exceptionDetails: { text: `Uncaught (in promise) Error: ${text}`, exception: { description: `Error: ${text}\n    at Object.invoke (fake-renderer.js:1:1)` } } } };
+    }
+    return { id: message.id, result: { exceptionDetails: { text } } };
   }
 }
 
@@ -2209,7 +2217,8 @@ if (value.checks.configuredSchemaVersion !== '0.10.0') process.exit(1);
 if (value.checks.schemaVersion !== '0.10.0' || value.checks.expectedSchemaVersion !== '0.10.0') process.exit(1);
 if (!value.installation.reload.startsWith('reloaded ')) process.exit(1);
 if (mcpCalls.filter(call => call.channel === 'codex:mcpServers:reload').length !== 1) process.exit(1);
-if (mcpCalls.some(call => !['codex:mcpServers:list', 'codex:mcpServers:reload'].includes(call.channel))) process.exit(1);
+if (mcpCalls.some(call => !['codex:mcpServers:list', 'codex:mcpServers:upsert', 'codex:mcpServers:reload'].includes(call.channel))) process.exit(1);
+if (mcpCalls.filter(call => call.channel === 'codex:mcpServers:upsert').length !== 1) process.exit(1);
 NODE
 rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
 setup_out=$(PLAYBOT_LANES_CONTROLLER_ROOT="$FIXTURE_ROOT/not-a-playbot-project" node --no-warnings "$SCRIPT" setup)
@@ -9815,6 +9824,21 @@ NODE
 post_again=$(PATH="$FIXTURE_ROOT/adopt-bin:$PATH" PLAYBOT_LANES_CONTROLLER_ROOT="$adopt_home" FM_HOME="$adopt_home" node --no-warnings "$SCRIPT" call post_merge_ticket "$post_args") || fail "post_merge_ticket retry failed"
 POST_AGAIN="$post_again" node --no-warnings -e 'if(JSON.parse(process.env.POST_AGAIN).structuredContent.sent)process.exit(1)' || fail "post-merge command sent twice"
 pass "fm-playbot-lanes: post-merge ticket command sends once to original chat"
+
+# Playbot 0.163 rejects unscoped mcpServers calls inside the renderer, so the
+# rejection arrives as a stack description rather than the bare message.
+printf 'computer-stack\n' > "$FIXTURE_ROOT/ipc-mode"
+rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
+out=$(node --no-warnings "$SCRIPT" doctor)
+OUT="$out" CALLS="$FIXTURE_ROOT/ipc-calls.jsonl" node --no-warnings <<'NODE' || fail "stack-described computer rejection did not retry with the computer selector"
+const fs = require('node:fs');
+const value = JSON.parse(process.env.OUT);
+const calls = fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n').map(JSON.parse)
+  .filter(call => call.channel === 'mcpServers:list');
+if (value.renderer !== true) process.exit(1);
+if (calls.length < 2 || calls[0].computer !== undefined || calls[1].computer?.computer !== 'this') process.exit(1);
+NODE
+pass "fm-playbot-lanes: 0.163 stack-described computer rejection retries with the computer selector"
 
 # Playbot 1.7.42 routes machine IPC through the invocation's third argument.
 # The first rejection is exact, and the follow-up must still identify a known

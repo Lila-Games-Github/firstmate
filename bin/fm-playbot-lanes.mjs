@@ -3983,6 +3983,18 @@ async function withPlaybotPage(callback, readTimeoutMs = 0) {
   throw new Error("No Playbot project renderer exposes electronAPI.invoke");
 }
 
+// Playbot 0.163 throws the routing rejection inside the renderer, so CDP
+// reports it as a stack description ("Error: <channel> names no computer.\n
+// at ..."); older builds reported the bare message. Compare only the first
+// line with its "Error: " and Electron remote-method wrappers removed, so no
+// other rejection triggers the retry.
+function isNoComputerRejection(message, channel) {
+  const firstLine = String(message ?? "").split(/\r?\n/, 1)[0]
+    .replace(/^(Uncaught \(in promise\) )?Error: /, "")
+    .replace(/^Error invoking remote method '[^']*': (Error: )?/, "");
+  return firstLine === `${channel} names no computer.`;
+}
+
 // The exact routing rejection is side-effect free. Retry it with Playbot's
 // local-computer selector, then keep that selector for this process.
 async function playbotInvoke(channel, payload) {
@@ -3993,7 +4005,7 @@ async function playbotInvoke(channel, payload) {
   try {
     return await invoke();
   } catch (error) {
-    if (detectedComputerRouting || (error instanceof Error ? error.message : String(error)) !== `${channel} names no computer.`) throw error;
+    if (detectedComputerRouting || !isNoComputerRejection(error instanceof Error ? error.message : String(error), channel)) throw error;
     detectedComputerRouting = true;
     return invoke();
   }
@@ -7026,10 +7038,25 @@ function mergeHook(hooks, event, entry, marker) {
   if (!exists) hooks[event].push(entry);
 }
 
+// A Homebrew upgrade deletes the versioned Cellar directory that
+// process.execPath names, which left Playbot launching a missing node.
+// Prefer the prefix's stable bin/node link when it resolves to this runtime.
+function stableNodePath(execPath) {
+  const match = /^(.*)\/Cellar\/node\/[^/]+\/bin\/node$/.exec(execPath);
+  if (!match) return execPath;
+  const stable = path.join(match[1], "bin", "node");
+  try {
+    if (fs.realpathSync(stable) === fs.realpathSync(execPath)) return stable;
+  } catch {
+    // Fall back to the exact runtime when the stable link is absent.
+  }
+  return execPath;
+}
+
 async function install() {
   ensurePrivateDirs();
   const script = path.resolve(process.argv[1]);
-  const node = process.execPath;
+  const node = stableNodePath(process.execPath);
   const configPath = path.join(harnessDir(), "config.toml");
   const hooksPath = path.join(harnessDir(), "hooks.json");
   fs.mkdirSync(path.dirname(configPath), { recursive: true });
@@ -7062,6 +7089,27 @@ async function install() {
   let reload = "not attempted";
   let schemaVersion = null;
   let reloadSucceeded = false;
+  // Playbot 0.163 keeps MCP definitions in its own store and regenerates
+  // config.toml from it, so the file alone no longer changes the definition.
+  try {
+    await mcpServersInvoke("upsert", {
+      name: SERVER_NAME,
+      transport: "stdio",
+      enabled: true,
+      command: node,
+      args: ["--no-warnings", script, "serve"],
+      env: {
+        PLAYBOT_LANES_CONTROLLER_ROOT: controllerRoot(),
+        PLAYBOT_LANES_STATE_DIR: stateDir(),
+        PLAYBOT_LANES_SCHEMA_VERSION: MCP_SCHEMA_VERSION,
+      },
+      envVars: [],
+      headers: {},
+      envHeaders: {},
+    });
+  } catch {
+    // Builds without mcpServers:upsert read the config.toml written above.
+  }
   try {
     const servers = await mcpServersInvoke("reload", undefined);
     reload = Array.isArray(servers) ? `reloaded ${servers.length} MCP server record(s)` : "reload requested";
