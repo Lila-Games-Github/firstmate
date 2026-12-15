@@ -418,7 +418,7 @@ family_for_basename() {
     fm-remote-entrypoint.test.sh|fm-remote-secondmate-parent-binding.test.sh|\
     fm-send-remote-delivery.test.sh|fm-spawn-pool-base-freshen.test.sh|\
     fm-test-fixture-cleanup.test.sh|fm-test-fixtures.test.sh|\
-    fm-voice-relay.test.sh|fm-wake-drain-open-decisions-cursor.test.sh|\
+    fm-voice-relay.test.sh|fm-routing-discover.test.sh|fm-wake-drain-open-decisions-cursor.test.sh|\
     fm-wake-drain-open-decisions.test.sh|fm-wake-drain-outcome-backstop.test.sh)
       printf '%s\n' standalone
       ;;
@@ -803,6 +803,7 @@ tests/fm-public-followup.test.sh 153508
 tests/fm-quota-array-dispatch-live-e2e.test.sh 71
 tests/fm-quota-choose.test.sh 1484
 tests/fm-routing-ledger.test.sh 700
+tests/fm-routing-discover.test.sh 400
 tests/fm-remote-backlog-handoff.test.sh 73123
 tests/fm-remote-child-check.test.sh 1000
 tests/fm-remote-doctor.test.sh 13889
