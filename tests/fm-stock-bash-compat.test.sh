@@ -77,7 +77,7 @@ case "${0##*/}" in
   fm-fresh-reader.test.sh) key=fresh-reader; count=1 ;;
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
-  fm-remote-child-check.test.sh) key=remote-child; count=1 ;;
+  fm-remote-child-check.test.sh) key=remote-child; count=4 ;;
   *) exit 2 ;;
 esac
 if [ "${FM_TEST_HANG_CONSUMER:-}" = "$key" ]; then
