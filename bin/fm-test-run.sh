@@ -791,6 +791,7 @@ tests/fm-pi-windows-shell-invocation.test.sh 5121
 tests/fm-pr-check-security.test.sh 226546
 tests/fm-pr-comment-relay.test.sh 14729
 tests/fm-pr-decide.test.sh 8505
+tests/fm-pr-owner.test.sh 2700
 tests/fm-pr-wait.test.sh 600
 tests/fm-pr-reviewers.test.sh 273
 tests/fm-review-post.test.sh 2670
