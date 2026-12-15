@@ -343,6 +343,123 @@ watch_until() { # <case-dir> <ticks> <condition-command...>; runs the real watch
 
 relay_wake_queued() { grep -q 'check: pr-comment-relay' "$1/home/state/.wake-queue" 2>/dev/null; }
 
+review_comment() { # <id> <body> <created-at>
+  printf '{"id":%s,"created_at":"%s","user":{"login":"owner","type":"User"},"author_association":"MEMBER","body":"%s"}' "$1" "$3" "$2"
+}
+
+test_review_subscription_wakes_supervisor() {
+  local dir now out
+  dir=$(setup_case reviewed)
+  rm -f "$dir/home/state/t1.meta"
+  run_relay "$dir" subscribe-review 'https://evil.example/acme/widget/pull/7' && fail "noncanonical review URL must be rejected"
+  run_relay "$dir" subscribe-review "$URL" || fail "review registration failed: $(cat "$dir/err")"
+  run_relay "$dir" subscribe-review "$URL" || fail "repeat registration failed"
+  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" bash -c '. "$1/fm-supervision-lib.sh"; fm_supervision_needed "$2"' _ "$ROOT/bin" "$dir/home/state" \
+    || fail "a review subscription with no task must keep supervision required"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  forge "$dir" comments "[$(review_comment 90 'Earlier note' '2020-01-01T00:00:00Z')]
+[$(review_comment 91 'Please fix the edge case' "$now")]"
+  run_relay "$dir" sweep || fail "review sweep failed: $(cat "$dir/err")"
+  assert_equals 1 "$(grep -c 'reviewed PR comment' "$dir/home/state/.wake-queue")" "one new review comment should queue one wake"
+  out=$(FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" "$ROOT/bin/fm-wake-drain.sh" 2>"$dir/drain.err") \
+    || fail "wake drain failed: $(cat "$dir/drain.err")"
+  assert_contains "$out" "$URL" "the supervisor drain must show the PR URL"
+  assert_contains "$out" 'by owner' "the supervisor drain must show the author"
+  assert_contains "$out" 'Please fix the edge case' "the supervisor drain must show the comment"
+  run_relay "$dir" sweep || fail "replay sweep failed"
+  assert_equals 1 "$(grep -c 'reviewed PR comment' "$dir/home/state/.wake-queue")" "a replay must not add a wake"
+  pass "fm-pr-comment-relay: a delayed first sweep delivers one actionable supervisor wake"
+}
+
+test_review_subscription_owner_and_close() {
+  local dir now
+  dir=$(setup_case reviewed-owner)
+  rm -f "$dir/home/state/t1.meta"
+  run_relay "$dir" subscribe-review "$URL" || fail "review registration failed"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  forge "$dir" comments "[$(review_comment 92 'Owned task handles this' "$now")]"
+  fm_write_meta "$dir/home/state/t1.meta" "kind=ship" "pr=$URL"
+  register "$dir" || fail "owner registration failed"
+  run_relay "$dir" sweep || fail "owner sweep failed"
+  assert_equals 0 "$(grep -c 'reviewed PR comment' "$dir/home/state/.wake-queue" 2>/dev/null || true)" "same-home owner must suppress review wakes"
+  rm -f "$dir/home/state/t1.meta"
+  forge "$dir" comments "[$(review_comment 92 'Owned task handles this' "$now"),$(review_comment 93 'After owner left' "$now")]"
+  pr_state "$dir" open 2026-12-15T01:00:00Z
+  run_relay "$dir" sweep || fail "owner departure sweep failed"
+  assert_equals 1 "$(grep -c 'reviewed PR comment' "$dir/home/state/.wake-queue")" "the subscription must survive owner cleanup"
+  pr_state "$dir" closed
+  run_relay "$dir" sweep || fail "close sweep failed"
+  : >"$dir/gh.log"
+  run_relay "$dir" sweep || fail "closed replay failed"
+  assert_equals 0 "$(wc -l <"$dir/gh.log" | tr -d ' ')" "closed subscription must stop reading the forge"
+  run_relay "$dir" subscribe-review "$URL" || fail "explicit reopening failed"
+  pass "fm-pr-comment-relay: owner overlap is suppressed and close retires until re-registration"
+}
+
+test_review_subscription_retry_filters_and_merge() {
+  local dir now cursor
+  dir=$(setup_case reviewed-retry)
+  rm -f "$dir/home/state/t1.meta"
+  run_relay "$dir" subscribe-review "$URL" || fail "review registration failed"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  forge "$dir" comments "[$(review_comment 94 'Retry this wake' "$now"),{\"id\":95,\"user\":{\"login\":\"ci[bot]\",\"type\":\"Bot\"},\"body\":\"skip\"}]"
+  forge "$dir" reviews "[{\"id\":96,\"user\":{\"login\":\"owner\",\"type\":\"User\"},\"author_association\":\"MEMBER\",\"state\":\"COMMENTED\",\"body\":\"Review at head 0123456: own\",\"created_at\":\"$now\"}]"
+  mkdir "$dir/home/state/bad-queue"
+  RELAY_ENV=(FM_WAKE_QUEUE="$dir/home/state/bad-queue")
+  run_relay "$dir" sweep && fail "a queue write failure must fail the sweep"
+  RELAY_ENV=()
+  cursor=$(cat "$dir/home/state/pr-review-subscriptions/"*.json)
+  case "$cursor" in *comment-94*) fail "queue failure must leave the human comment unseen" ;; esac
+  run_relay "$dir" sweep || fail "retry sweep failed"
+  assert_equals 1 "$(grep -c 'reviewed PR comment' "$dir/home/state/.wake-queue" 2>/dev/null || true)" "retry must deliver exactly one human wake: $(cat "$dir/out" "$dir/err"); cursor=$(cat "$dir/home/state/pr-review-subscriptions/"*.json)"
+  pr_state "$dir" merged
+  run_relay "$dir" sweep || fail "merge sweep failed"
+  FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" bash -c '. "$1/fm-supervision-lib.sh"; fm_supervision_needed "$2"' _ "$ROOT/bin" "$dir/home/state" \
+    && fail "a merged review subscription must release idle supervision"
+  : >"$dir/gh.log"
+  run_relay "$dir" sweep || fail "merged replay failed"
+  assert_equals 0 "$(wc -l <"$dir/gh.log" | tr -d ' ')" "merged subscription must never read again"
+  run_relay "$dir" subscribe-review "$URL" && fail "merged subscription must refuse re-registration"
+  pass "fm-pr-comment-relay: queue failure retries, own and bot posts skip, and merge retires"
+}
+
+test_review_subscription_close_before_first_sweep() {
+  local dir now
+  dir=$(setup_case reviewed-close-first)
+  rm -f "$dir/home/state/t1.meta"
+  run_relay "$dir" subscribe-review "$URL" || fail "review registration failed"
+  pr_state "$dir" closed
+  run_relay "$dir" sweep || fail "first closed sweep failed"
+  assert_contains "$(cat "$dir/home/state/pr-review-subscriptions/"*.json)" '"final": "CLOSED"' "closed first sweep must retire"
+  pr_state "$dir" open 2026-12-15T02:00:00Z
+  run_relay "$dir" subscribe-review "$URL" || fail "reopened PR must accept new review registration"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  forge "$dir" comments "[$(review_comment 97 'After reopening' "$now")]"
+  run_relay "$dir" sweep || fail "reopened sweep failed"
+  assert_equals 1 "$(grep -c 'reviewed PR comment' "$dir/home/state/.wake-queue")" "reopened subscription must wake"
+  pass "fm-pr-comment-relay: close before first sweep retires and explicit registration reopens"
+}
+
+test_review_subscription_interrupted_commit() {
+  local dir now
+  dir=$(setup_case reviewed-interrupted)
+  rm -f "$dir/home/state/t1.meta"
+  run_relay "$dir" subscribe-review "$URL" || fail "review registration failed"
+  now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  forge "$dir" comments "[$(review_comment 98 'One durable wake' "$now")]"
+  cat >"$dir/fakebin/mv" <<'SH'
+#!/usr/bin/env bash
+kill -TERM "$PPID"
+exec /bin/mv "$@"
+SH
+  chmod +x "$dir/fakebin/mv"
+  run_relay "$dir" sweep || fail "interrupted commit failed: $(cat "$dir/err")"
+  rm -f "$dir/fakebin/mv"
+  run_relay "$dir" sweep || fail "post-interruption replay failed"
+  assert_equals 1 "$(grep -c 'reviewed PR comment' "$dir/home/state/.wake-queue")" "signal between append and cursor write must not duplicate"
+  pass "fm-pr-comment-relay: interruption between queue append and cursor write leaves one wake"
+}
+
 test_watcher_runs_the_relay() {
   local dir
   dir=$(setup_case watcher)
@@ -365,6 +482,11 @@ test_watcher_runs_the_relay() {
 }
 
 test_new_items_delivered_once
+test_review_subscription_wakes_supervisor
+test_review_subscription_owner_and_close
+test_review_subscription_retry_filters_and_merge
+test_review_subscription_close_before_first_sweep
+test_review_subscription_interrupted_commit
 test_watcher_runs_the_relay
 test_unchanged_pr_skips_list_reads
 test_bot_and_own_items_skipped
