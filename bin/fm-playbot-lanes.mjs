@@ -1725,6 +1725,106 @@ function aheadCommits(root, landingCommit, headCommit) {
   return commitRecords(root, raw, "ahead-commit", freshnessGit);
 }
 
+// A FrogPile-style project squash-merges each feat/fix PR into its landing
+// branch, so the workspace's own commits never become ancestors of it. A
+// merged PR is then the landing evidence: GitHub lists the PRs containing the
+// workspace HEAD, and one counts only when it merged into the requested
+// landing branch of the remote's own repository and its final head is the
+// workspace HEAD, or is present locally and contains HEAD, so no local commit
+// follows what merged. Any lookup failure leaves the commits unlanded.
+function githubRepository(url) {
+  const match = /^(?:https:\/\/(?:[^@/]+@)?github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(String(url ?? "").trim());
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
+function remoteGithubRepository(root, remote) {
+  if (!remote) return null;
+  try {
+    return githubRepository(stripTerminalLineEnding(freshnessGit(root, ["config", "--get", `remote.${remote}.url`])));
+  } catch {
+    return null;
+  }
+}
+
+function pullRequestsContainingCommit(repository, commit) {
+  const lookup = spawnSync("gh-axi", [
+    "api", `repos/${repository}/commits/${commit}/pulls?per_page=100`,
+    "--jq", "[.[]|{number,url:.html_url,mergedAt:.merged_at,base:.base.ref,baseRepository:.base.repo.full_name,head:.head.sha}]|@base64",
+  ], { encoding: "utf8", timeout: remoteGitTimeoutMs() });
+  if (lookup.error || lookup.status !== 0) {
+    const detail = String(lookup.error?.message ?? `${lookup.stderr ?? ""}\n${lookup.stdout ?? ""}`).split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+    throw new Error(`GitHub pull request lookup for HEAD ${commit} failed (${detail ?? "no output"}; exit ${lookup.status}); a commit GitHub has never received has no pull request`);
+  }
+  const encoded = /^  body: ([A-Za-z0-9+/=]+)$/m.exec(lookup.stdout ?? "")?.[1];
+  if (!encoded || !/\n  truncated: false(?:\n|$)/.test(lookup.stdout)) throw new Error("GitHub returned incomplete pull request evidence");
+  const pulls = JSON.parse(Buffer.from(encoded, "base64").toString("utf8"));
+  if (!Array.isArray(pulls)) throw new Error("GitHub returned unreadable pull request evidence");
+  return pulls;
+}
+
+function headContainedIn(root, headCommit, prHead) {
+  try {
+    const object = stripTerminalLineEnding(freshnessGit(root, ["cat-file", "--batch-check=%(objecttype)"], { input: `${prHead}\n` }));
+    if (object !== "commit") return false;
+    freshnessGit(root, ["merge-base", "--is-ancestor", headCommit, prHead]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function mergedPullRequestLanding(root, freshness, landingOptions = {}) {
+  const landing = freshness.landingBranchTip;
+  const headCommit = freshness.head.commit;
+  let remote = landing.remote;
+  if (!remote) {
+    // A local-only registry posture reads a local branch that can lag origin;
+    // when the project also lands through PRs, origin's branch is current.
+    try {
+      const originTip = landingRemoteTip(root, landing.requested);
+      remote = originTip.remote;
+      const present = stripTerminalLineEnding(freshnessGit(root, ["cat-file", "--batch-check=%(objecttype)"], { input: `${originTip.commit}\n` })) === "commit";
+      if (present && aheadCommits(root, originTip.commit, headCommit).length === 0) {
+        return { landed: true, evidence: "remote-branch", remote: originTip.remote, remoteRef: originTip.remoteRef, commit: originTip.commit, observedAt: originTip.observedAt };
+      }
+    } catch (error) {
+      return { landed: false, reason: `origin's landing branch is unreadable: ${error instanceof Error ? error.message : String(error)}` };
+    }
+  }
+  const repository = remoteGithubRepository(root, remote);
+  if (!repository) return { landed: false, reason: `remote ${remote ?? "<none>"} is not a GitHub repository` };
+  let pulls;
+  try {
+    pulls = pullRequestsContainingCommit(repository, headCommit);
+  } catch (error) {
+    return { landed: false, repository, reason: error instanceof Error ? error.message : String(error) };
+  }
+  const branch = landing.branch ?? landing.requested.replace(/^refs\/heads\//, "");
+  const merged = pulls.filter((pull) => pull?.mergedAt && pull.base === branch
+    && String(pull.baseRepository ?? "").toLowerCase() === repository.toLowerCase()
+    && /^[0-9a-f]{40,64}$/i.test(String(pull.head ?? "")));
+  for (const pull of merged) {
+    const relation = pull.head.toLowerCase() === headCommit.toLowerCase() ? "head"
+      : headContainedIn(root, headCommit, pull.head) ? "contained" : null;
+    if (relation) {
+      return {
+        landed: true,
+        evidence: "merged-pull-request",
+        repository,
+        pullRequest: { number: pull.number, url: pull.url, mergedAt: pull.mergedAt, base: pull.base, head: pull.head, relation },
+        observedAt: nowIso(),
+      };
+    }
+  }
+  return {
+    landed: false,
+    repository,
+    reason: merged.length > 0
+      ? `merged pull request(s) ${merged.map((pull) => `#${pull.number}`).join(", ")} into ${branch} do not end at or locally contain HEAD ${headCommit}`
+      : `no merged pull request into ${branch} contains HEAD ${headCommit}`,
+  };
+}
+
 function explicitLandingBranch(tool, value) {
   const landingBranch = typeof value === "string" ? value.trim() : "";
   if (!landingBranch) throw new Error(`${tool} requires an explicit landingBranch`);
@@ -2589,6 +2689,7 @@ function inspectWorkspaceRoot(project, workspaceRoot, landingBranch, readFreshne
     commitsAhead: [],
     commitsBehind: null,
     freshness: null,
+    pullRequestLanding: null,
     tracked: {
       paths: [],
       allowedChurnPaths: [],
@@ -2666,7 +2767,10 @@ function inspectWorkspaceRoot(project, workspaceRoot, landingBranch, readFreshne
       result.landing = result.freshness.landingBranchTip;
       result.commitsAhead = result.freshness.unlandedCommits;
       result.commitsBehind = result.freshness.commitsBehind;
-      if (!result.freshness.distanceKnown) {
+      if (!result.freshness.distanceKnown || result.commitsAhead.length > 0) {
+        result.pullRequestLanding = mergedPullRequestLanding(rootPath, result.freshness, landingOptions);
+      }
+      if (!result.freshness.distanceKnown && !result.pullRequestLanding?.landed) {
         result.blockers.push({
           code: "landing-tip-not-present-locally",
           message: `Landing branch ${landingBranch} tip ${result.landing.commit} is not present locally, so its exact distance from the workspace head is unknown`,
@@ -2716,10 +2820,10 @@ function inspectWorkspaceRoot(project, workspaceRoot, landingBranch, readFreshne
     result.blockers.push({ code: "git-unreadable", message: `Git state is unreadable at ${rootPath}: ${error instanceof Error ? error.message : String(error)}` });
     return result;
   }
-  if (Array.isArray(result.commitsAhead) && result.commitsAhead.length > 0) {
+  if (Array.isArray(result.commitsAhead) && result.commitsAhead.length > 0 && !result.pullRequestLanding?.landed) {
     result.blockers.push({
       code: "unlanded-commits",
-      message: `${result.commitsAhead.length} commit(s) are ahead of ${landingBranch}`,
+      message: `${result.commitsAhead.length} commit(s) are ahead of ${landingBranch}${result.pullRequestLanding?.reason ? `, and ${result.pullRequestLanding.reason}` : ""}`,
       commits: result.commitsAhead,
     });
   }
@@ -3609,6 +3713,7 @@ function verifiedLandingRecord(root) {
     ...(root.landing.localRef ? { localRef: root.landing.localRef, mainClone: root.landing.mainClone, registry: root.landing.registry } : {}),
     commit: root.landing.commit,
     observedAt: root.landing.observedAt,
+    ...(root.pullRequestLanding?.landed ? { landedThrough: root.pullRequestLanding } : {}),
   };
 }
 
@@ -7282,7 +7387,7 @@ function toolDefinitions() {
     },
     {
       name: "list_retirable_workspaces",
-      description: "Inspect active workspaces in one exact project, optionally narrowed to one exact workspace, against a caller-named landing branch using current remote branch evidence (or the main clone's local branch for a local-only registry project), unarchived thread states, live firstmate task records, commits and subjects ahead, bounded tracked, untracked, and ignored path samples with complete private SHA-256 inventory evidence, and orphaned roots whose Git metadata is gone. Local workspaces and any workspace with uncertain evidence are reported blocked, with which blockers an explicit discard authorization could clear.",
+      description: "Inspect active workspaces in one exact project, optionally narrowed to one exact workspace, against a caller-named landing branch using current remote branch evidence (or the main clone's local branch for a local-only registry project, which yields to origin's branch when that already contains the head), a GitHub PR merged into that branch whose final head is the workspace head, so squash-merged commits count as landed, unarchived thread states, live firstmate task records, commits and subjects ahead, bounded tracked, untracked, and ignored path samples with complete private SHA-256 inventory evidence, and orphaned roots whose Git metadata is gone. Local workspaces and any workspace with uncertain evidence are reported blocked, with which blockers an explicit discard authorization could clear.",
       inputSchema: object({
         project: string("Project id, root path, or unique project name"),
         workspace: string("Optional exact active workspace id, path, or unique name to inspect"),
