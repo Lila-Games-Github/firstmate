@@ -27,6 +27,7 @@ WORKER_TIMING_TIMEOUT=${FM_STOCK_BASH_WORKER_TIMING_TIMEOUT:-30}
 TEARDOWN_FARM_TIMEOUT=${FM_STOCK_BASH_TEARDOWN_FARM_TIMEOUT:-90}
 DOORBELL_TIMEOUT=${FM_STOCK_BASH_DOORBELL_TIMEOUT:-90}
 LANE_SEND_TIMEOUT=${FM_STOCK_BASH_LANE_SEND_TIMEOUT:-90}
+PR_OWNER_TIMEOUT=${FM_STOCK_BASH_PR_OWNER_TIMEOUT:-30}
 FARM_RESULTS_TIMEOUT=${FM_STOCK_BASH_FARM_RESULTS_TIMEOUT:-90}
 PR_COMMENT_RELAY_TIMEOUT=${FM_STOCK_BASH_PR_COMMENT_RELAY_TIMEOUT:-90}
 PR_WAIT_TIMEOUT=${FM_STOCK_BASH_PR_WAIT_TIMEOUT:-30}
@@ -37,7 +38,7 @@ HOLD_CLOCK_TIMEOUT=${FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority|hold-clock]" >&2
+    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority|hold-clock]" >&2
     exit 2
   fi
   selected=$2
@@ -68,6 +69,7 @@ validate_timeout FM_STOCK_BASH_WORKER_TIMING_TIMEOUT "$WORKER_TIMING_TIMEOUT"
 validate_timeout FM_STOCK_BASH_TEARDOWN_FARM_TIMEOUT "$TEARDOWN_FARM_TIMEOUT"
 validate_timeout FM_STOCK_BASH_DOORBELL_TIMEOUT "$DOORBELL_TIMEOUT"
 validate_timeout FM_STOCK_BASH_LANE_SEND_TIMEOUT "$LANE_SEND_TIMEOUT"
+validate_timeout FM_STOCK_BASH_PR_OWNER_TIMEOUT "$PR_OWNER_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FARM_RESULTS_TIMEOUT "$FARM_RESULTS_TIMEOUT"
 validate_timeout FM_STOCK_BASH_PR_COMMENT_RELAY_TIMEOUT "$PR_COMMENT_RELAY_TIMEOUT"
 validate_timeout FM_STOCK_BASH_PR_WAIT_TIMEOUT "$PR_WAIT_TIMEOUT"
@@ -208,6 +210,8 @@ run_consumer doorbell "worker gate and job doorbells" "$DOORBELL_TIMEOUT" 5 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-worker-doorbell.test.sh"
 run_consumer lane-send "lane test-service completion delivery" "$LANE_SEND_TIMEOUT" 6 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-lane-send.test.sh"
+run_consumer pr-owner "PR owner URL lookup and delivery" "$PR_OWNER_TIMEOUT" 4 \
+  env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-pr-owner.test.sh"
 # The watcher poll calls fm-farm-results.py, which delivers through fm-send.sh.
 run_consumer farm-results "fallback farm-result delivery and submit worker binding" "$FARM_RESULTS_TIMEOUT" 9 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-farm-results.test.sh"
