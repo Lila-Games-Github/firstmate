@@ -4,7 +4,7 @@
 Usage:
   fm-mechanical-qualify.py validate --cases FILE
   fm-mechanical-qualify.py run --cases FILE --transport EXECUTABLE
-    --incumbent PROFILE --candidate PROFILE --max-usd USD
+    --incumbent PROFILE --candidate PROFILE [--provider ID --account ID] --max-usd USD
     --max-call-usd USD --max-seconds SECONDS --min-improvement PERCENT
     --min-sample COUNT --output FILE
 
@@ -142,6 +142,8 @@ def run(args, suite):
         raise Invalid("min-sample must equal the full frozen suite size")
     result = {
         "scope": "mechanical-only", "recommendation": "inconclusive",
+        "incumbent": args.incumbent, "candidate": args.candidate,
+        "provider": args.provider, "account": args.account,
         "criteria": {"max_usd": budget, "max_call_usd": call_ceiling, "max_seconds": seconds,
                      "min_improvement_percent": improvement, "min_sample": args.min_sample},
         "source_count": suite["source_count"], "observed_case_count": len(cases),
@@ -199,6 +201,8 @@ def main():
     trial.add_argument("--transport", required=True)
     trial.add_argument("--incumbent", required=True)
     trial.add_argument("--candidate", required=True)
+    trial.add_argument("--provider")
+    trial.add_argument("--account")
     trial.add_argument("--max-usd", required=True, type=float)
     trial.add_argument("--max-call-usd", required=True, type=float)
     trial.add_argument("--max-seconds", required=True, type=float)

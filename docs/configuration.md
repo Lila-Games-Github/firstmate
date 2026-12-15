@@ -665,6 +665,42 @@ Use `null` when the tested version was never recorded; the report lists that exc
 Each ID identifies one limitation and must be unique, so several rules depending on the same limitation need one record.
 The reviewer records the applicable rule in the limitation text and updates `tested_version` only after the limitation is re-tested.
 
+## Mechanical model adoption
+
+`bin/fm-model-adopt.py` consumes a completed result from `bin/fm-mechanical-qualify.py`; it does not discover models, initiate trials, or schedule a check.
+Automatic adoption is disabled when private `config/model-adoption.json` is absent or has `enabled` other than `true`.
+An enabled policy has this schema:
+
+```json
+{
+  "schema": 1,
+  "enabled": true,
+  "mechanical_profiles": [{"rule_id": "stable-mechanical-rule", "profile_index": 0, "scope": "mechanical-only"}],
+  "eligible": [{"provider": "approved-provider", "account": "approved-account"}],
+  "max_evaluation_usd": 1.0,
+  "min_interval_days": 7,
+  "probation_days": 14
+}
+```
+
+The captain must authorize the specific rule IDs, profile indices, scope, provider accounts, spend ceiling, and review frequency before the policy is enabled.
+The qualification runner accepts `--provider` and `--account` to record which approved account paid for the trial; results without both cannot be adopted.
+Its `--max-usd` ceiling and observed spend must both fit the policy ceiling, and every mandatory case must have completed before a recommendation can be considered.
+Run `python3 bin/fm-model-adopt.py review --home <home> --result <trial-result.json> --rule <stable-rule-id>` after reviewing the result.
+An authorized mechanical profile changes only its selected `use` entry, even when other entries share the old model.
+An unauthorized rule yields a one-line owner recommendation with the evidence digest and changes no routing configuration.
+Routine-check scouts, investigations, reviews, diagnosis, owner-directed work, and judgement-heavy work require separate authorization; their labels alone never grant mechanical scope.
+The command records the previous profile, exact adopted config SHA-256 revision, trial digest, probation deadline, and a one-time review outcome under private `data/model-adoption/state.json`.
+The adoption output is the one-time notice to relay to the captain.
+
+For a probation incident, write a local event JSON object with `revision`, `kind`, `verified`, and `model_attributable`, then run `python3 bin/fm-model-adopt.py event --home <home> --event <event.json>`.
+Kinds are `correctness`, `capability`, `evaluation-limit`, `infrastructure`, `uncertain`, and `reconciled`.
+A verified model-attributable correctness failure, verified capability mismatch, or verified evaluation-limit breach restores the previous profile and quarantines that candidate until a new qualification result supplies new evidence.
+An infrastructure incident or uncertain attribution suspends further promotion pending reconciliation and keeps the current profile.
+An explicit verified `reconciled` event clears a suspension after firstmate resolves its cause.
+An adverse full-suite qualification result also quarantines the rejected candidate until a new result provides new evidence.
+The rollback compares the current config bytes against the exact adopted revision and preserves any later manual change.
+
 ## Routing ledger (data/routing-ledger.jsonl)
 
 `bin/fm-spawn.sh` records the original dispatch rule, manual override reason, provider, harness, model, effort, dispatch time, and the chosen provider's `quota-axi --json` snapshot in the task metadata.
