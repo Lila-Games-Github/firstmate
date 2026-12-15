@@ -791,6 +791,7 @@ tests/fm-pr-decide.test.sh 8505
 tests/fm-pr-wait.test.sh 600
 tests/fm-pr-reviewers.test.sh 273
 tests/fm-review-post.test.sh 2670
+tests/fm-review-plan.test.sh 2000
 tests/fm-pr-state-live-e2e.test.sh 45
 tests/fm-pr-state.test.sh 531
 tests/fm-ticket-pr-check.test.sh 340
