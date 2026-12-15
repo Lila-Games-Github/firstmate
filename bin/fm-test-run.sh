@@ -765,6 +765,7 @@ tests/fm-live-gate.test.sh 1755
 tests/fm-local-validation.test.sh 160
 tests/fm-mail-check.test.sh 9162
 tests/fm-mail.test.sh 9703
+tests/fm-mechanical-qualify.test.sh 1215
 tests/fm-muse-harness.test.sh 40970
 tests/fm-muse-signals-live-e2e.test.sh 77
 tests/fm-nm-test-contract.test.sh 128
