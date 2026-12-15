@@ -283,3 +283,57 @@ if PLAYBOT_DESKTOP_DIR="$LAB/missing-playbot-desktop" PLAYBOT_HARNESS_HOME="$LAB
 fi
 grep -F 'Playbot database is unreadable' "$LAB/unreadable-playbot.out" >/dev/null || fail "unreadable Playbot DB refusal lacked its cause"
 pass "Ad-hoc inventory refuses an unreadable Playbot database"
+
+# A farm receipt fixture uses the same on-disk binding and receipt wire formats
+# as fm-farm-deliver.py; all assertions run through the ledger CLI.
+make_meta farm-task codex "$LAB/absent.jsonl" gpt-6.1-sol
+cat >> "$LAB/state/farm-task.meta" <<'EOF'
+routing_instance_id=gen-first
+routing_spawn_gens=gen-first,gen-second
+spawn_gen=gen-second
+routing_relaunches=1
+EOF
+python3 - "$LAB" <<'PY'
+import hashlib, json, pathlib, sys
+root = pathlib.Path(sys.argv[1])
+state = root / 'state'
+for generation, requests in [('gen-first', ['request-a', 'request-b']),
+                             ('gen-second', ['request-b', 'request-c', 'broken'])]:
+    identity = {'kind': 'ship', 'spawn_gen': generation}
+    binding = {'schema': 'fm-farm-worker.v1', 'home': str(root), 'state': str(state),
+               'task': 'farm-task', 'identity': identity}
+    owner = hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    bindings = state / 'farm-bindings'
+    directory = state / 'farm-delivery' / owner
+    bindings.mkdir(exist_ok=True)
+    directory.mkdir(parents=True)
+    (bindings / (owner + '.json')).write_text(json.dumps(binding))
+    for request in requests:
+        receipt = {'schema': 'fm-farm-delivery.v1', 'owner': owner, 'request': request,
+                   'task': 'farm-task', 'identity': identity, 'state': 'unknown'}
+        (directory / (request + '.json')).write_text(json.dumps(receipt))
+    if generation == 'gen-second':
+        (directory / 'broken.json').write_text('{bad json')
+        (directory / 'linked.json').symlink_to(directory / 'request-c.json')
+PY
+record farm-task
+jq -e 'select(.task_id == "farm-task") | .farm_requests.count == 3
+  and .farm_requests.generations["gen-first"] == ["request-a", "request-b"]
+  and .farm_requests.generations["gen-second"] == ["request-b", "request-c"]
+  and .farm_requests.complete == false
+  and (.farm_requests.reason | contains("broken") and contains("linked"))
+  and .farm_requests.snapshot == "recording time"' "$LAB/data/routing-ledger.jsonl" >/dev/null \
+  || fail "farm requests were not bound, deduplicated, or diagnosed"
+make_meta empty-farm-task codex "$LAB/absent.jsonl" gpt-6.1-sol
+printf '%s\n' 'routing_instance_id=empty-gen' 'routing_spawn_gens=empty-gen' 'spawn_gen=empty-gen' >> "$LAB/state/empty-farm-task.meta"
+record empty-farm-task
+jq -e 'select(.task_id == "empty-farm-task") | .farm_requests.count == null
+  and .farm_requests.complete == false and .farm_requests.reason == "no observed receipts"' \
+  "$LAB/data/routing-ledger.jsonl" >/dev/null || fail "missing receipts were counted as zero"
+printf '%s\n' 'routing_instance_id=gen-third' 'routing_spawn_gens=gen-third' \
+  'spawn_gen=gen-third' 'routing_relaunches=0' >> "$LAB/state/farm-task.meta"
+record farm-task
+jq -e 'select(.task_id == "farm-task" and .instance_id == "gen-third") |
+  .farm_requests.count == null and .farm_requests.generations == {"gen-third": []}' \
+  "$LAB/data/routing-ledger.jsonl" >/dev/null || fail "reused task id inherited another routing instance's farm receipts"
+pass "Farm requests retain generation attribution, distinct counts, and explicit coverage gaps"
