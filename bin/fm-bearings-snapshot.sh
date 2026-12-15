@@ -101,6 +101,9 @@ FLEET="$SCRIPT_DIR/fm-fleet-snapshot.sh"
 # shellcheck source=bin/fm-landed-lib.sh
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-landed-lib.sh"  # FM_LANDED_JQ_DEFS: the shared landed selector
+# shellcheck source=bin/fm-pr-lib.sh
+# shellcheck disable=SC1091
+. "$SCRIPT_DIR/fm-pr-lib.sh"  # github_checks_not_green: current check runs
 
 # Bounds (overridable for tests / large fleets).
 FM_BEARINGS_LANDED=${FM_BEARINGS_LANDED:-6}
@@ -306,20 +309,35 @@ EOF
         --json number,title,url,headRefName,reviewDecision,mergeable,statusCheckRollup 2>/dev/null) \
         || { nwarn=$((nwarn + 1)); continue; }
       [ -n "$out" ] || out='[]'
-      repo_result=$(printf '%s' "$out" | jq --arg repo "$repo" --argjson limit "$FM_BEARINGS_PR_LIMIT" --argjson branch_tasks "$branch_tasks" '
-        [ .[] | {
+      check_verdicts='[]'
+      while IFS= read -r pr_json; do
+        [ -n "$pr_json" ] || continue
+        verdict=unavailable
+        rollup_len=$(printf '%s' "$pr_json" | jq -er '.statusCheckRollup | if type == "array" then length else error("no check rollup") end' 2>/dev/null) || rollup_len=
+        if [ "$rollup_len" = 0 ]; then
+          verdict=none
+        elif [ -n "$rollup_len" ]; then
+          check_details=$(github_checks_not_green "$pr_json" --json) && {
+            if jq -e 'any(.[]; .failing)' <<<"$check_details" >/dev/null; then
+              verdict=failing
+            elif jq -e 'length > 0' <<<"$check_details" >/dev/null; then
+              verdict=pending
+            else
+              verdict=passing
+            fi
+          }
+        fi
+        check_verdicts=$(jq -nc --argjson old "$check_verdicts" --arg verdict "$verdict" '$old + [$verdict]')
+      done <<<"$(printf '%s' "$out" | jq -c '.[]' 2>/dev/null)"
+      repo_result=$(printf '%s' "$out" | jq --arg repo "$repo" --argjson limit "$FM_BEARINGS_PR_LIMIT" --argjson branch_tasks "$branch_tasks" --argjson check_verdicts "$check_verdicts" '
+        [ to_entries[] | .key as $i | .value | {
           num:(.number|tostring),
           repo:$repo,
           task:((.headRefName // "") as $h | if $branch_tasks[$h] then $branch_tasks[$h] elif ($h | startswith("fm/")) then ($h | ltrimstr("fm/")) else "-" end),
           url:(.url // "-"),
           review:(.reviewDecision // "none"),
           mergeable:(.mergeable // "UNKNOWN"),
-          checks:(
-            (.statusCheckRollup // []) as $c
-            | if ($c|length) == 0 then "none"
-              elif any($c[]; (.conclusion // .state // "") as $s | ($s=="FAILURE" or $s=="ERROR" or $s=="TIMED_OUT" or $s=="CANCELLED" or $s=="ACTION_REQUIRED")) then "failing"
-              elif any($c[]; ((.status // "") != "COMPLETED") and ((.state // "") != "SUCCESS")) then "pending"
-              else "passing" end)
+          checks:$check_verdicts[$i]
         } ] as $rows | {returned:($rows | length), rows:$rows[:$limit]}') || { nwarn=$((nwarn + 1)); continue; }
       returned=$(printf '%s' "$repo_result" | jq '.returned')
       repo_rows=$(printf '%s' "$repo_result" | jq '.rows')

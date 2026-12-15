@@ -38,7 +38,7 @@ case "${0##*/}" in
       count=1
     else
       key=bearings
-      count=59
+      count=60
     fi
     ;;
   fm-public-followup.test.sh) key=public-followup; count=1 ;;
