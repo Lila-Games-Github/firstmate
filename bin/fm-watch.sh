@@ -258,7 +258,9 @@ case "$CHECK_TIMEOUT" in ''|*[!0-9]*|0) CHECK_TIMEOUT=30 ;; esac
 # release, process-group cleanup, cursor publication, and signal classification.
 CHECK_SWEEP_BUDGET=${FM_CHECK_SWEEP_BUDGET:-60}
 case "$CHECK_SWEEP_BUDGET" in ''|*[!0-9]*|0) CHECK_SWEEP_BUDGET=60 ;; esac
-if [ "$CHECK_SWEEP_BUDGET" -gt "$((WATCHER_STALE_GRACE / 3))" ]; then
+# A zero grace is used by immediate-recovery callers; it cannot bound a sweep.
+if [ "$WATCHER_STALE_GRACE" -gt 0 ] \
+  && [ "$CHECK_SWEEP_BUDGET" -gt "$((WATCHER_STALE_GRACE / 3))" ]; then
   CHECK_SWEEP_BUDGET=$((WATCHER_STALE_GRACE / 3))
 fi
 [ "$CHECK_SWEEP_BUDGET" -ge 4 ] || CHECK_SWEEP_BUDGET=4
@@ -2622,11 +2624,24 @@ while :; do
   # keeps producing signals - the slow poll (e.g. merge detection) would then
   # never run until the fleet went quiet. New passes are due every
   # CHECK_INTERVAL; unfinished passes resume on the next cycle.
-  if [ -e "$STATE/.check-pass" ] || [ "$(age_of "$STATE/.last-check")" -ge "$CHECK_INTERVAL" ]; then
+  # An empty home has a complete zero-check pass; avoid manifest and clock
+  # process startup on its latency-sensitive signal path.
+  check_empty_pass=0
+  if [ ! -e "$STATE/.check-pass" ] \
+    && [ "$(age_of "$STATE/.last-check")" -ge "$CHECK_INTERVAL" ] \
+    && ! compgen -G "$STATE/*.check.sh" >/dev/null; then
+    touch "$STATE/.last-check"
+    check_empty_pass=1
+  fi
+  if [ "$check_empty_pass" -eq 0 ] \
+    && { [ -e "$STATE/.check-pass" ] || [ "$(age_of "$STATE/.last-check")" -ge "$CHECK_INTERVAL" ]; }; then
     CHECK_SWEEP_START=$(check_clock_ms) || exit 1
     CHECK_SWEEP_DEADLINE=$((CHECK_SWEEP_START + CHECK_SWEEP_BUDGET * 1000))
-    [ -e "$STATE/.check-pass" ] || check_pass_snapshot || exit 1
-    check_pass_prepend_additions || exit 1
+    if [ ! -e "$STATE/.check-pass" ]; then
+      check_pass_snapshot || exit 1
+    else
+      check_pass_prepend_additions || exit 1
+    fi
     check_sweep_run=0
     while [ -s "$STATE/.check-pass" ]; do
       check_remaining=$(check_pass_remaining_seconds) || break

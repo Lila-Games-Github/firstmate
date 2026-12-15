@@ -22,7 +22,7 @@ register_check() {  # <home> <id> <body>
 }
 
 checkpoint() {  # <home> <seconds> <budget>
-  FM_HOME="$1" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_HEARTBEAT=999999 \
+  FM_HOME="$1" FM_TESTFARM_BIN=/bin/false FM_POLL=1 FM_SIGNAL_GRACE=1 FM_HEARTBEAT=999999 \
     FM_WATCH_HANDLING_SUCCESSOR=1 \
     FM_CHECK_INTERVAL="${4:-999999}" FM_CHECK_TIMEOUT=3 FM_CHECK_SWEEP_BUDGET="$3" \
     "$CHECKPOINT" --seconds "$2"
