@@ -749,6 +749,11 @@ The resolver and bootstrap copy an environment-provided key into a non-exported 
 The resolver sends the key to `curl` only as a header read from a file descriptor, never on argv, and nothing prints, logs, or writes it.
 The resolver fixes the endpoint at `https://api.typesafe.ai`, model at `jev-latest`, confidence floor at 0.6, and request timeout at 5 seconds; `TYPESAFE_API_KEY` is its only resolver-specific environment setting.
 The live rule-match evidence is recorded in [`verification/dispatch-resolve.md`](verification/dispatch-resolve.md).
+The sanitized labelled corpus in `tests/fixtures/routing-corpus-labelled.json` binds twelve representative briefs to stable rule IDs, the SHA-256 of each private rule's `when` wording, and Choice answers recorded from an explicitly started live evaluation.
+`bin/fm-routing-corpus.py` checks it against a supplied config and replays those answers through the resolver with controlled transports in an isolated temporary home; `tests/fixtures/routing-corpus.json` and its matching public rule file let ordinary CI exercise that behavior without the private config.
+A changed `when` invalidates its labels until a human reviews them and explicitly runs `bin/fm-routing-corpus.py --config <rules-file> --corpus <corpus-file> --live --record-live <new-corpus-file>` with `TYPESAFE_API_KEY` in the environment; the tool prints the historical token estimate before requests, then reports observed accuracy and ambiguity and saves the actual Choice answers to a new file.
+A model ID change alone does not require live reclassification, and ordinary CI runs only the offline path.
+The private twelve-rule config acquired stable IDs through 12A before this corpus was recorded; CI cannot evaluate that gitignored config, so a rule wording change needs the explicit corpus check and live review above.
 
 ## Jev decision observers (config/jev.json)
 
