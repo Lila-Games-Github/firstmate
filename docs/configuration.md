@@ -574,7 +574,7 @@ Every claude launch's inline `--settings` JSON also carries `"attribution":{"com
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
 The shell scripts do not match those rules; firstmate chooses the best matching rule with judgment and resolves its profile object or array under the operating contract in `AGENTS.md` section 4 and `quota-array-dispatch`.
 Harness profiles pass concrete `--harness`, `--model`, and `--effort` flags to `fm-spawn.sh`; Playbot profiles dispatch through `bin/fm-playbot-lanes.mjs` and never pass to `fm-spawn.sh`.
-When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command).
+When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command), and both spawn and Playbot lane dispatch require a current `routing-decision.json` for each task.
 Batch spawns satisfy the same requirement with a shared `--harness`.
 Secondmate spawns are exempt and still resolve through `config/secondmate-harness` and its optional model and effort tokens.
 This section is the single owner of the canonical schema and its per-field semantics.
@@ -589,9 +589,10 @@ This section is the single owner of the canonical schema and its per-field seman
       "constraints": { "allowed_reviewer_families": ["claude"], "different_from_author": true, "required_capabilities": ["real-device"] },
       "approval": "captain",
       "floor": { "scope": "<quota-axi scope>", "min_percent": 20, "provider": "<quota-axi provider>" },
+      "select": "ordered",
       "use": [
-        { "harness": "<adapter>", "model": "<optional model>", "effort": "<low|medium|high|xhigh|max|ultra, optional>", "provider": "<optional quota-axi provider>", "floor": { "scope": "<quota-axi scope>", "min_percent": 50 } },
-        { "surface": "playbot", "model": "gpt-6.2-sol", "effort": "medium" }
+        { "surface": "playbot", "model": "gpt-6.2-sol", "effort": "medium", "prepaid_preference": true },
+        { "harness": "<adapter>", "model": "<optional model>", "effort": "<low|medium|high|xhigh|max|ultra, optional>", "provider": "<optional quota-axi provider>", "floor": { "scope": "<quota-axi scope>", "min_percent": 50 } }
       ],
       "why": "<optional rationale that helps firstmate choose>"
     }
@@ -610,7 +611,14 @@ Pass local evidence with `--capability-evidence FILE`, containing `{"source":"<l
 Both `use` and the optional top-level `default` accept either one profile object or a non-empty array of profile objects.
 The single-object form stays fully backward-compatible; an ordinary profile needs `harness`, while a Playbot lane profile has `surface: "playbot"`, a catalog-listed `model`, and a supported `effort`, with no `harness`.
 Bootstrap and typed resolution read `${PLAYBOT_HARNESS_HOME:-~/.playbot/harness}/playbot-model-catalog.json`, the same catalog as `bin/fm-playbot-lanes.mjs`, and report an unreadable catalog, unlisted model, or unsupported effort as an actionable configuration error.
-Playbot profiles take priority in array order when a matching Playbot project, working lane control, a selectable catalog model, and usable quota make them available; when any of those fails, including Playbot quota exhaustion, use the rule's next profile.
+For typed resolution, a rule may declare `select: "ordered"` to take its first eligible listed profile, or `select: "ranked"` to use spendPriority among eligible profiles.
+An undeclared `select` and the top-level default retain the legacy position-independent Playbot precedence and all existing fallback, approval, quota-floor, and uncertainty behavior; the resolver emits a non-blocking migration advisory for an undeclared matched rule.
+The existing `select: "quota-balanced"` value also retains legacy selection behavior.
+In an opted-in ranked rule, `prepaid_preference: true` gives a profile priority over equally eligible ordinary profiles only when quota-axi reports a measured positive USD credit balance for its declared provider; spendPriority ranks candidates within that preference group.
+Confirmed zero USD credits in that provider's quota-axi row make a prepaid profile ineligible and the resolver names that row as the exhaustion source.
+An unavailable balance or generic quota-exceeded or rate-limit response does not establish exhausted credits; unmapped Playbot quota stays unknown, never a measured balance or unlimited capacity.
+The dispatch adapter owns retries and delivery after selection; the resolver makes no retry or network probe for those responses.
+For a generic private migration, list the preferred profile first and declare `select: "ordered"`; use `select: "ranked"` with `prepaid_preference: true` and an explicit provider only where measured prepaid credits should outrank spendPriority.
 Profile `model` and `effort` fields and rule `why` are optional.
 Rule `approval` and `floor`, and profile `provider` and `floor` are optional declarations that only [typed dispatch resolution](#typed-dispatch-resolution-env-typesafe_api_key) applies in code; without that opt-in they are inert, and firstmate's own intake reads them as ordinary hints.
 The resolver supplies the fixed neutral Choice option `No listed rule applies to this task.` for work that matches no listed rule.
@@ -664,6 +672,42 @@ Use `recheck_condition: "tool-version-change"`; `tested_version` is the exact in
 Use `null` when the tested version was never recorded; the report lists that exception as unverifiable without treating it as a completed test.
 Each ID identifies one limitation and must be unique, so several rules depending on the same limitation need one record.
 The reviewer records the applicable rule in the limitation text and updates `tested_version` only after the limitation is re-tested.
+
+## Mechanical model adoption
+
+`bin/fm-model-adopt.py` consumes a completed result from `bin/fm-mechanical-qualify.py`; it does not discover models, initiate trials, or schedule a check.
+Automatic adoption is disabled when private `config/model-adoption.json` is absent or has `enabled` other than `true`.
+An enabled policy has this schema:
+
+```json
+{
+  "schema": 1,
+  "enabled": true,
+  "mechanical_profiles": [{"rule_id": "stable-mechanical-rule", "profile_index": 0, "scope": "mechanical-only"}],
+  "eligible": [{"provider": "approved-provider", "account": "approved-account"}],
+  "max_evaluation_usd": 1.0,
+  "min_interval_days": 7,
+  "probation_days": 14
+}
+```
+
+The captain must authorize the specific rule IDs, profile indices, scope, provider accounts, spend ceiling, and review frequency before the policy is enabled.
+The qualification runner accepts `--provider` and `--account` to record which approved account paid for the trial; results without both cannot be adopted.
+Its `--max-usd` ceiling and observed spend must both fit the policy ceiling, and every mandatory case must have completed before a recommendation can be considered.
+Run `python3 bin/fm-model-adopt.py review --home <home> --result <trial-result.json> --rule <stable-rule-id>` after reviewing the result.
+An authorized mechanical profile changes only its selected `use` entry, even when other entries share the old model.
+An unauthorized rule yields a one-line owner recommendation with the evidence digest and changes no routing configuration.
+Routine-check scouts, investigations, reviews, diagnosis, owner-directed work, and judgement-heavy work require separate authorization; their labels alone never grant mechanical scope.
+The command records the previous profile, exact adopted config SHA-256 revision, trial digest, probation deadline, and a one-time review outcome under private `data/model-adoption/state.json`.
+The adoption output is the one-time notice to relay to the captain.
+
+For a probation incident, write a local event JSON object with `revision`, `kind`, `verified`, and `model_attributable`, then run `python3 bin/fm-model-adopt.py event --home <home> --event <event.json>`.
+Kinds are `correctness`, `capability`, `evaluation-limit`, `infrastructure`, `uncertain`, and `reconciled`.
+A verified model-attributable correctness failure, verified capability mismatch, or verified evaluation-limit breach restores the previous profile and quarantines that candidate until a new qualification result supplies new evidence.
+An infrastructure incident or uncertain attribution suspends further promotion pending reconciliation and keeps the current profile.
+An explicit verified `reconciled` event clears a suspension after firstmate resolves its cause.
+An adverse full-suite qualification result also quarantines the rejected candidate until a new result provides new evidence.
+The rollback compares the current config bytes against the exact adopted revision and preserves any later manual change.
 
 ## Routing ledger (data/routing-ledger.jsonl)
 
@@ -729,10 +773,13 @@ bin/fm-dispatch-resolve.sh data/<id>/brief.md --project <name>        # TOON blo
 Firstmate invokes the resolve path directly after writing the brief, without a preflight; the absent-key off line is handled exactly like every other non-clear outcome.
 On the opted-in path with at least one rule, a brief at `data/<task>/brief.md` produces `data/<task>/routing-decision.json`; its schema and local validation command are owned by `bin/fm-routing-decision.py`.
 The record binds home and task identity, brief and config SHA-256 digests, status, matched rule id, selection reason, requested and observed profiles, capability evidence, and time, without retaining the brief or external response.
-The observed profile remains null until a launcher integration supplies one; `bin/fm-routing-decision.py validate` is a read-only, launcher-independent check of a proposed launch against that record and its current local inputs.
+The observed profile remains null until a launcher integration supplies one; `bin/fm-routing-decision.py launch` is the local prelaunch verdict both entrypoints use against that record and its current local inputs.
+Clear decisions require the selected profile, while a recorded off, ambiguous, escalate, or error outcome returns to the existing intake with its reason recorded.
+A clear mismatch requires `owner` override category and a free-text reason; a rule requiring captain approval also requires a separate approval reason, and capability constraints still apply.
+Relaunches retain their original routing metadata, batch spawns validate each task separately, and existing Playbot chats validate their persisted model and effort before a new task is sent.
 When on and at least one rule exists, the tool sends the project name and the whole brief as state and asks one Choice question whose options are every rule's `when` plus the fixed neutral option for no matching rule; the model never sees quota, catalogs, `why`, `use`, or approvals.
 An absent rules file, a default-only file, or `rules: []` returns the non-clear reason `no rules to match` without a model or quota request, leaving firstmate's existing routing in control; an existing but unreadable or malformed rules file, including a broken symlink, remains an actionable exit 2 configuration error.
-Everything after the answer runs in code: the confidence floor, the matched rule's `approval` and `floor`, each candidate's `provider` and `floor`, every applicable account-wide and model/product row from one `quota-axi --json` snapshot, Playbot-first eligibility, and the numeric `spendPriority` argmax for harness candidates using each candidate's limiting row.
+Everything after the answer runs in code: the confidence floor, the matched rule's `approval` and `floor`, each candidate's `provider` and `floor`, every applicable account-wide and model/product row from one `quota-axi --json` snapshot, and the matched rule's selection policy from "Crew dispatch profiles" above.
 Known applicable rows from a provider with partial quota semantics remain rankable; rows whose own status is not known remain unrankable.
 Any applicable `exhausted_now` row or known zero bound makes that candidate ineligible, and a known profile-floor shortfall does the same before unrelated quota uncertainty is considered.
 Missing or nonnumeric `spendPriority` evidence is never ranked, and every candidate is printed beside its evidence or the reason it was not rankable, including on ambiguous and approval-gated outcomes that emit no profile.

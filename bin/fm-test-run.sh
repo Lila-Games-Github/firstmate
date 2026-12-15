@@ -736,6 +736,7 @@ tests/fm-dispatch-resolve.test.sh 4397
 tests/fm-documentation-audiences.test.sh 847
 tests/fm-extension-binding.test.sh 9053
 tests/fm-farm-results.test.sh 9007
+tests/fm-fix-stage-acceptance.test.sh 1450
 tests/fm-fix-stage.test.sh 16580
 tests/fm-fresh-reader.test.sh 300
 tests/fm-fleet-snapshot-view.test.sh 17465
@@ -765,6 +766,8 @@ tests/fm-live-gate.test.sh 1755
 tests/fm-local-validation.test.sh 160
 tests/fm-mail-check.test.sh 9162
 tests/fm-mail.test.sh 9703
+tests/fm-mechanical-qualify.test.sh 1215
+tests/fm-model-adopt.test.sh 700
 tests/fm-muse-harness.test.sh 40970
 tests/fm-muse-signals-live-e2e.test.sh 77
 tests/fm-nm-test-contract.test.sh 128

@@ -676,6 +676,49 @@ expect_code 0 "$code" "Playbot profile resolves"
 assert_contains "$out" '  profile: surface=playbot model=gpt-6.2-sol effort=medium' "Playbot route is explicit"
 assert_contains "$out" '  fallback: codex/gpt-5.6-sol/high' "next profile is exposed"
 assert_not_contains "$out" '  profile: --harness' "Playbot never becomes spawn flags"
+cp "$RULES" "$TMP_ROOT/legacy-playbot-rules.json"
+jq '.rules[0].use |= reverse | .rules[0].select = "ordered"' "$TMP_ROOT/legacy-playbot-rules.json" > "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+assert_contains "$out" '  profile: --harness '\''codex'\''' "ordered takes Codex before Playbot"
+assert_contains "$out" "--routing-rule 'rule_1'" "ordered route carries stable rule id"
+assert_equals rule_1 "$(jq -r .selected_rule_id "$HOME_DIR/data/test-task/routing-decision.json")" "ordered decision records stable rule id"
+jq '.rules[0].use |= reverse' "$RULES" > "$TMP_ROOT/playbot-first.json"
+cp "$TMP_ROOT/playbot-first.json" "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+assert_contains "$out" '  profile: surface=playbot' "ordered takes Playbot when listed first"
+cp "$TMP_ROOT/legacy-playbot-rules.json" "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+assert_contains "$out" '  advisory: rule has no explicit select policy' "undeclared rule has migration advisory"
+assert_contains "$out" '  profile: surface=playbot' "undeclared rule retains Playbot precedence"
+
+write_quota "$QUOTA" 0.7597 0.9
+cat > "$RULES" <<'JSON'
+{"rules":[{"id":"rule_1","when":"A simple bug fix with a stated root cause.","select":"ranked","use":[{"harness":"codex","model":"gpt-5.6-sol","prepaid_preference":true},{"harness":"claude","model":"sonnet"}]}]}
+JSON
+jq '.providers |= map(if .provider == "codex" then . + {credits:{unit:"usd",remaining:12}} else . end)' "$QUOTA" > "$TMP_ROOT/prepaid-quota.json"
+cp "$TMP_ROOT/prepaid-quota.json" "$QUOTA"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_contains "$out" '  profile: --harness '\''codex'\''' "measured positive prepaid balance wins ranked selection"
+assert_contains "$out" "--routing-rule 'rule_1'" "ranked route carries stable rule id"
+jq '.providers |= map(if .provider == "codex" then .credits.remaining = 0 else . end)' "$QUOTA" > "$TMP_ROOT/exhausted-quota.json"
+cp "$TMP_ROOT/exhausted-quota.json" "$QUOTA"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_contains "$out" '  profile: --harness '\''claude'\''' "confirmed zero prepaid balance falls back"
+assert_contains "$out" 'prepaid credits exhausted: quota-axi provider codex credits.remaining=0 USD' "exhaustion names authoritative source"
+jq 'del(.rules[0].select)' "$RULES" > "$TMP_ROOT/undeclared-prepaid.json"
+cp "$TMP_ROOT/undeclared-prepaid.json" "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_not_contains "$out" 'prepaid credits exhausted' "undeclared policy ignores prepaid preference"
+cp "$TMP_ROOT/undeclared-prepaid.json" "$RULES"
+jq '.rules[0].select = "ranked"' "$RULES" > "$TMP_ROOT/ranked-prepaid.json"
+cp "$TMP_ROOT/ranked-prepaid.json" "$RULES"
+jq '.providers |= map(if .provider == "codex" then del(.credits) | .state.status = "rate_limited" else . end)' "$QUOTA" > "$TMP_ROOT/throttled-quota.json"
+cp "$TMP_ROOT/throttled-quota.json" "$QUOTA"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_not_contains "$out" 'prepaid credits exhausted' "temporary throttling does not prove exhausted credits"
+assert_contains "$out" '  status: clear' "unknown credit evidence still permits ranking"
+write_quota "$QUOTA" 0.7597
+cp "$BASE_RULES" "$RULES"
 printf '%s\n' '{"rules":[{"id":"rule_1","when":"A simple bug fix with a stated root cause.","use":[{"surface":"playbot","model":"not-listed","effort":"medium"},{"harness":"codex"}]}]}' > "$RULES"
 TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
 expect_code 2 "$code" "unknown Playbot model exits 2"
@@ -737,6 +780,42 @@ TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --capability-evidence "$EVIDENCE
 assert_not_contains "$out" "  profile: --harness 'cursor'" "same-family reviewer is not selected"
 cp "$BASE_RULES" "$RULES"
 pass "decision record round trip, stale inputs, unknown id, and forbidden reviewer family"
+write_response "$RESPONSE" rule_4 0.9
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+launch_base=(launch --home "$HOME_DIR" --task test-task --brief "$BRIEF" --config "$RULES" --record "$DECISION")
+validation=$($VALIDATOR "${launch_base[@]}" --harness cursor --model cursor-grok-4.6-medium --provider cursor --routing-rule rule_4)
+assert_equals 'pass: clear-adhered' "$validation" "clear launch follows recorded choice"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude || true)
+assert_equals 'refuse: profile differs from decision' "$validation" "contradicting launch refuses"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude --override-category owner --override-reason 'owner selected Claude for this task')
+assert_equals 'pass: owner-override' "$validation" "categorized owner override passes"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude --routing-rule arbitrary || true)
+assert_equals 'refuse: routing rule differs from decision' "$validation" "arbitrary routing rule cannot bypass"
+mv "$DECISION" "$TMP_ROOT/saved-decision.json"
+validation=$($VALIDATOR "${launch_base[@]}" --harness cursor --model cursor-grok-4.6-medium --provider cursor || true)
+assert_contains "$validation" 'invalid local input' "missing decision refuses"
+mv "$TMP_ROOT/saved-decision.json" "$DECISION"
+run code out err "$BRIEF"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude)
+assert_equals 'pass: recorded-fallback' "$validation" "recorded resolver-off allows existing intake"
+printf '%s\n' '{"status":"escalate","rule":"rule_3","reason":"approval required"}' > "$TMP_ROOT/approval-result.json"
+python3 "$VALIDATOR" write --home "$HOME_DIR" --task test-task --brief "$BRIEF" --config "$RULES" --record "$DECISION" --result "$TMP_ROOT/approval-result.json"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model opus --provider claude --override-category owner --override-reason 'owner choice' || true)
+assert_equals 'refuse: captain approval required' "$validation" "override never bypasses approval"
+printf '%s\n' '{"status":"error","reason":"resolver unavailable"}' > "$TMP_ROOT/error-result.json"
+python3 "$VALIDATOR" write --home "$HOME_DIR" --task test-task --brief "$BRIEF" --config "$RULES" --record "$DECISION" --result "$TMP_ROOT/error-result.json"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude --routing-rule rule_4)
+assert_equals 'pass: recorded-fallback' "$validation" "resolver-error intake may choose a configured rule"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model opus --provider claude --routing-rule rule_3 --override-category owner --override-reason 'owner choice' || true)
+assert_equals 'refuse: captain approval required' "$validation" "a selected manual rule keeps its approval gate"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model opus --provider claude --routing-rule rule_3 --approval-reason 'captain approved this rule')
+assert_equals 'pass: recorded-fallback' "$validation" "separate approval reason clears the rule gate"
+pass "launch verdict distinguishes adherence, categorized override, missing record, off fallback, and approval"
+printf '%s\n' '{"default":{"harness":"claude","model":"fable"}}' > "$RULES"
+run code out err "$BRIEF"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model fable)
+assert_equals 'pass: recorded-fallback' "$validation" "default-only configuration retains recorded-off fallback"
+pass "default-only dispatch configuration remains valid at launch"
 run code out err --help
 expect_code 0 "$code" "--help exits 0"
 assert_contains "$out" 'Usage:' "--help prints usage"

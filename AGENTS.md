@@ -209,6 +209,7 @@ Do not build wrappers, control planes, policy layers, custom verifiers, or autom
 
 Before commissioning an investigation, consult existing reports and established evidence.
 On a `routing-review-weekly` wake, run the catalog discovery step in `docs/configuration.md` before commissioning the weekly review.
+On a completed mechanical qualification result or probation incident, load `model-adoption` before changing a routing profile.
 Before resuming or repeating validation for ticketed work, load `stuck-crewmate-recovery` and apply its already-landed ticket check.
 Before building a proposed fix that spends a shared limit or costs more than a day, load `proposal-evaluation` and use its evaluation procedure.
 Classify the deliverable:
