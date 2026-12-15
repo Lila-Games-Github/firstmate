@@ -479,6 +479,10 @@ landing_queue() {
 EOF
 }
 
+# Both PR modes keep the worker on its PR until merge, because
+# bin/fm-pr-comment-relay.py delivers new review comments to that worker.
+FM_DOD_PR_WATCH_LINE="Reporting done ends your build work, not your watch: keep this session open until your PR merges, and when a relayed PR comment arrives, stay on your PR and act on it immediately, then reply on the PR with the marker line the relayed message names."
+
 fm_dod_block() {  # <mode> <task-id> [landing-branch] [priority] [task-branch] [lane]
   local mode=$1 id=$2 landing_branch=${3:-} priority=${4:-0} branch=${5:-fm/$2} lane=${6:-} meta_file
   case "$mode" in
@@ -493,6 +497,7 @@ Before reporting done, use \`gh-axi run list --commit <pushed head SHA>\` with a
 If there is no CI run after two minutes, merge the latest main into your branch, push the resulting head, and wait up to two minutes for its run. If the new pushed head also has no CI run, report \`blocked: no CI run for pushed head\` with both SHAs and stop; do not report done.
 Once the pushed head has a CI run and required checks are green, append \`done: PR {url} checks green\` to the status file and stop.
 Do NOT run /no-mistakes. The configured merge authority decides whether to merge the PR; firstmate relays the outcome.
+$FM_DOD_PR_WATCH_LINE
 EOF
       fm_direct_pr_target_block "$landing_branch" || return 1
       ;;
@@ -552,6 +557,7 @@ Two firstmate-specific rules layer on top of that guidance:
   It auto-resolves every gate including ask-user findings with no escalation, and answering your own ask-user finding is a hard rule violation.
 
 After /no-mistakes reports CI green (the CI-ready return point - do not wait for it to keep monitoring in the background until merge), append \`done: PR {url} checks green\` and stop. You are finished.
+$FM_DOD_PR_WATCH_LINE
 EOF
       fm_nm_target_block "$landing_branch" || return 1
       ;;

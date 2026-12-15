@@ -143,6 +143,14 @@ fm_pr_metadata_identity_parse "$META" || exit 1
 fm_lock_release "$META_LOCK"
 META_LOCK_HELD=0
 
+# Start relaying this PR's human comments to the worker from now on, before any
+# poll collision below can end the registration early (a Playbot lane keeps its
+# own poll; bin/fm-pr-comment-relay.py owns the cursor and the relay).
+if [ "$PROVIDER" = github ]; then
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" python3 "$SCRIPT_DIR/fm-pr-comment-relay.py" register "$ID" "$URL" \
+    || printf 'pr-comment-relay: cursor not registered; the relay will baseline this PR on first sight\n' >&2
+fi
+
 PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$ID.lock"
 fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK"
 PR_POLL_PUBLISH_LOCK_HELD=1

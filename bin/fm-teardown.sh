@@ -1253,7 +1253,7 @@ remove_task_runtime_files() {
     "$state_dir/$id.control-relaunch.brief-prior" "$state_dir/$id.control-relaunch.note" \
     "$state_dir/$id.reconcile-nudged" "$state_dir/$id.gemini-settings.json" \
     "$state_dir/$id.timing-events.json" "$state_dir/$id.timing-events.lock" \
-    "$state_dir/.$id.branch-outcome-index" || return 1
+    "$state_dir/.$id.branch-outcome-index" "$state_dir/$id.pr-comment-relay" || return 1
   # The steering inbox (bin/fm-task-inbox-lib.sh) is runtime state for the
   # retired endpoint; teardown only runs after landing is confirmed, so any
   # leftover unhandled steer here is moot rather than unlanded work.
