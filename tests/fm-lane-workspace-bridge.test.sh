@@ -225,6 +225,76 @@ wait "$serve_pid" || fail "late rebase controller failed"
 grep -q "branch=lane head=$sha" "$tmp/rebase-result.out" || fail "late rebase lookup omitted final branch and head"
 unset FAKE_FARM_STATUS FM_LANE_REQUEST_WAIT
 
+# Submit shapes go through the real controller with an offline farm client.
+shape_code="$tmp/shape-code"
+mkdir -p "$shape_code"
+cp "$bridge" "$shape_code/fm-lane-workspace-bridge.py"
+cat > "$shape_code/fm-test-service.py" <<'PY'
+import json
+import os
+import sys
+from pathlib import Path
+
+if sys.argv[1:] == ["status", "--json"]:
+    print('{"requests": []}')
+elif sys.argv[1] == "submit":
+    with Path(os.environ["FAKE_FARM_LOG"]).open("a") as output:
+        output.write(json.dumps(sys.argv[2:]) + "\n")
+    print("offline-request")
+else:
+    sys.exit(2)
+PY
+shape_home="$tmp/shape-home"
+mkdir -p "$shape_home/state" "$shape_home/data"
+python3 "$shape_code/fm-lane-workspace-bridge.py" prepare "$shape_home" shape "$worker" > /dev/null
+shape_box="$worker/.firstmate/shape"
+printf 'suite receipt\n' > "$shape_box/receipts/suite.receipt"
+export FAKE_FARM_LOG="$tmp/shape-submits.jsonl"
+python3 - "$shape_code/fm-lane-workspace-bridge.py" "$shape_home" "$worker" "$shape_box" "$FAKE_FARM_LOG" <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+bridge, home, worker, box, log = sys.argv[1:]
+box, log = Path(box), Path(log)
+receipt = ".firstmate/shape/receipts/suite.receipt"
+cases = [
+    ("no_options", ["submit", "fixture-suite"], True, None),
+    ("harness_only", ["submit", "fixture-suite", "--harness", "trace.sh"], True, None),
+    ("phone_only", ["submit", "fixture-suite", "--device-gate", "any"], True, None),
+    ("optional_receipt", ["submit", "fixture-suite", "--harness", "trace.sh", "--receipt", receipt], True, None),
+    ("suite_receipt", ["submit", "fixture-suite", "--suite", "--receipt", receipt], True, None),
+    ("suite_missing", ["submit", "fixture-suite", "--suite"], False, "one workspace receipt"),
+    ("receipt_duplicate", ["submit", "fixture-suite", "--suite", "--receipt", receipt, "--receipt", receipt], False, "one workspace receipt"),
+    ("receipt_missing_path", ["submit", "fixture-suite", "--suite", "--receipt"], False, "receipt path is missing"),
+    ("receipt_compact", ["submit", "fixture-suite", "--suite", "--receipt=" + receipt], False, "compact receipt option is refused"),
+    ("receipt_escape", ["submit", "fixture-suite", "--suite", "--receipt", "/etc/passwd"], False, "outside its workspace exchange"),
+    ("task_override", ["submit", "fixture-suite", "--harness", "trace.sh", "--task", "other"], False, "request override"),
+    ("project_override", ["submit", "fixture-suite", "--harness", "trace.sh", "--project=other"], False, "request override"),
+]
+accepted = 0
+refused = 0
+for name, args, valid, reason in cases:
+    (box / "requests" / f"{name}.json").write_text(json.dumps({"op": "test-service", "args": args}))
+    subprocess.run([sys.executable, bridge, "serve", home, "shape", worker], check=True, capture_output=True, text=True)
+    response = json.loads((box / "responses" / f"{name}.json").read_text())
+    if valid:
+        assert response == {"code": 0, "output": "offline-request\n"}, (name, response)
+        accepted += 1
+    else:
+        assert response["code"] == 1 and reason in response["output"], (name, response)
+        refused += 1
+forwards = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+assert len(forwards) == accepted == 5, forwards
+assert refused == 7, refused
+assert all("--receipt" not in forwarded for forwarded in forwards[:3]), forwards
+assert all(forwarded[-2:] == ["--receipt", str(box / "receipts/suite.receipt")] for forwarded in forwards[3:]), forwards
+assert accepted + refused == len(cases) == 12
+print(f"offline submit shapes: source={len(cases)}, observed={accepted + refused}, accepted={accepted}, refused={refused}; suite_missing rejected")
+PY
+unset FAKE_FARM_LOG
+
 mkdir -p "$tmp/testfarm/compat"
 cat > "$tmp/testfarm/compat/fm-test-service.py" <<'PY'
 #!/usr/bin/env python3

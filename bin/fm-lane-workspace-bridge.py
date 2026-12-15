@@ -218,17 +218,17 @@ def command(home, task, root, op, args):
             return {"code": 0, "output": json.dumps([{"id": row.get("id"), "state": row.get("state"),
                                                        "harnesses": (row.get("options") or {}).get("harnesses", [])}
                                                       for row in rows]) + "\n"}
-        if len(args) < 3:
-            fail("test-service submit needs a workspace receipt")
         options = args[2:]
-        if "--receipt" not in options or options.count("--receipt") != 1:
-            fail("test-service request needs one workspace receipt")
-        position = options.index("--receipt")
-        if position + 1 >= len(options):
-            fail("test-service receipt path is missing")
-        options[position + 1] = inside_exchange(root, task, options[position + 1])
         if any(value in {"--task", "--project"} or value.startswith(("--task=", "--project=", "--receipt=")) for value in options):
             fail("test-service request override or compact receipt option is refused")
+        receipt_count = options.count("--receipt")
+        if receipt_count > 1 or ("--suite" in options and receipt_count != 1):
+            fail("test-service request needs one workspace receipt")
+        if receipt_count:
+            position = options.index("--receipt")
+            if position + 1 >= len(options):
+                fail("test-service receipt path is missing")
+            options[position + 1] = inside_exchange(root, task, options[position + 1])
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
         harnesses = [options[index + 1] for index, value in enumerate(options[:-1]) if value == "--harness"]
         active = matching_requests(farm_requests(code, env, root), args[1], task, sha, harnesses)
