@@ -37,7 +37,7 @@ HOLD_CLOCK_TIMEOUT=${FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority|hold-clock]" >&2
+    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|rule-inherit|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority|hold-clock]" >&2
     exit 2
   fi
   selected=$2
@@ -147,6 +147,9 @@ run_consumer startup-memory "startup sheet budget and shared-preference replay" 
 run_consumer memory-rule "quoted memory rule startup rendering" "$FLEET_TIMEOUT" 1 \
   env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" \
   "$STOCK_BASH" "$ROOT/tests/fm-memory-rule.test.sh"
+run_consumer rule-inherit "validated shared rules through local and remote inheritance" "$FLEET_TIMEOUT" 11 \
+  env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" \
+  "$STOCK_BASH" "$ROOT/tests/fm-shared-captain-inheritance.test.sh"
 run_consumer startup-sheet "early startup sheet and read-only compaction" "$FLEET_TIMEOUT" 2 \
   env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" FM_SESSION_START_TEST_ONLY=sheet-delivery \
   "$STOCK_BASH" "$ROOT/tests/fm-session-start.test.sh"
