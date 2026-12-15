@@ -2769,7 +2769,8 @@ EOF
           if [ -n "$contribution_check_diagnostics" ]; then
             out=${contribution_check_diagnostics%$'\n'}
           elif [ -n "$contribution_check_output" ]; then
-            fm_wake_append check contributions "$contribution_check_output" || exit 1
+            # fm-contributions.sh already queued these rows under their own
+            # contribution identities; relay them without a duplicate row.
             check_pass_advance || exit 1
             triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$(wc -l < "$STATE/.check-pass")"
             wake "$contribution_check_output"
@@ -2822,8 +2823,6 @@ EOF
           wake "$reason"
         fi
         pr_poll_control_release || exit 1
-        [ -z "$contribution_check_output" ] \
-          || fm_wake_append check contributions "$contribution_check_output" || exit 1
         fm_wake_append check "$c" "$reason" "$check_subject" "$check_facts" || exit 1
         check_pass_advance || exit 1
         if [ "$FM_WAKE_ENQUEUED" = false ]; then

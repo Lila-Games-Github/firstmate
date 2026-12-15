@@ -48,6 +48,7 @@ test_partial_pass_survives_restart_and_bounds_signal() {
   checkpoint "$home" 20 6 > "$first" 2> "$home/first.err" &
   local watcher=$!
   wait_for_file "$home/state/.check-pass" 15 || fail "watcher did not start its first pass: $(cat "$first" "$home/first.err")"
+  wait_for_file "$home/ran" 15 || fail "first check did not finish before the status-latency probe"
   # The status is a real file append; it must surface after at most one slice.
   start=$SECONDS
   printf 'done: completed while checks are due\n' > "$home/state/worker.status"
