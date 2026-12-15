@@ -1950,7 +1950,11 @@ async function electronInvoke(channel, payload, computer) {
       return current ? null : projectedSnapshot(snapshot);
     }
     if (channel === 'threads:send' || channel === 'threads:sendMessage') {
-      if (current && channel === 'threads:send') throw new Error("No handler registered for 'threads:send'");
+      if (current && channel === 'threads:send') {
+        // Playbot from mid-December 2026 words a missing channel differently.
+        if (readFileOr(path.join(process.env.FIXTURE_ROOT, 'ipc-unknown-wording'), '')) throw new Error("Error invoking remote method 'threads:send': Error: Unknown IPC channel: threads:send");
+        throw new Error("No handler registered for 'threads:send'");
+      }
       if (!current && channel === 'threads:sendMessage') throw new Error("No handler registered for 'threads:sendMessage'");
       // A legacy Playbot returns nothing here, which is what leaves delivery
       // unconfirmed; a modern one returns the thread snapshot and holds the
@@ -2637,6 +2641,19 @@ if (calls.map(call => call.channel).join(',') !== 'threads:send,threads:launch,t
 if (calls[3].payload.steerIfRunning !== false || calls[3].payload.text !== 'Current send') process.exit(1);
 if (JSON.parse(process.env.OUT).result.structuredContent.delivery.state !== 'sending') process.exit(1);
 NODE
+
+rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
+printf '1\n' > "$FIXTURE_ROOT/ipc-unknown-wording"
+out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"send_message\",\"arguments\":{\"project\":$worker_json,\"workspace\":\"ws-worker\",\"thread\":\"Greeting\",\"message\":\"Unknown channel send\"}}}")
+OUT="$out" CALLS="$FIXTURE_ROOT/ipc-calls.jsonl" node --no-warnings <<'NODE' || fail "send_message did not fall back to sendMessage on Unknown IPC channel"
+const fs = require('node:fs');
+const calls = fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n').map(JSON.parse);
+if (calls.map(call => call.channel).join(',') !== 'threads:send,threads:launch,threads:launchTask,threads:sendMessage,threads:getSnapshot') process.exit(1);
+if (calls[3].payload.steerIfRunning !== false || calls[3].payload.text !== 'Unknown channel send') process.exit(1);
+if (JSON.parse(process.env.OUT).result.structuredContent.delivery.state !== 'sending') process.exit(1);
+NODE
+rm -f "$FIXTURE_ROOT/ipc-unknown-wording"
+pass "fm-playbot-lanes: Unknown IPC channel wording falls back to threads:sendMessage"
 
 rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
 out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_workspace\",\"arguments\":{\"project\":$worker_json,\"name\":\"current-iso\",\"baseBranch\":\"main\",\"branch\":\"fm-current-branch\"}}}")
