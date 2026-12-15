@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Exercise the real watcher and authenticated check registration in private homes.
 set -u
+# shellcheck source=tests/wake-helpers.sh
 . "$(dirname "${BASH_SOURCE[0]}")/wake-helpers.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-watch-check-sweep-budget)
