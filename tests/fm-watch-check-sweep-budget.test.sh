@@ -39,7 +39,7 @@ wait_for_file() {  # <path> <seconds>
 }
 
 test_partial_pass_survives_restart_and_bounds_signal() {
-  local home first second rc start elapsed count completed=0
+  local home first second rc start elapsed count
   home=$(make_home restart-signal)
   for id in a b c d e f g h i j k l; do
     register_check "$home" "$id" "sleep 0.3; printf '%s\\n' '$id' >> '$home/ran'"
@@ -65,12 +65,9 @@ test_partial_pass_survives_restart_and_bounds_signal() {
   checkpoint "$home" 20 6 > "$second" 2> "$home/second.err" || rc=$?
   [ "$rc" -eq 124 ] || fail "restart did not remain quiet: $(cat "$second" "$home/second.err")"
   for id in a b c d e f g h i j k l; do
-    count=$(rg -c "^$id$" "$home/ran" 2>/dev/null || true)
-    [ -z "$count" ] || [ "$count" = 1 ] || fail "check $id completed $count times across restart; completed=$(cat "$home/ran"); triage=$(cat "$home/state/.watch-triage.log")"
-    # A check may time out under CI load and must not be counted as successful.
-    [ "$count" != 1 ] || completed=$((completed + 1))
+    count=$(grep -c "^$id$" "$home/ran" 2>/dev/null || true)
+    [ "$count" = 1 ] || fail "check $id completed $count times across restart; completed=$(cat "$home/ran"); triage=$(cat "$home/state/.watch-triage.log")"
   done
-  [ "$completed" -ge 8 ] || fail "only $completed of 12 slow checks completed across the restart"
   [ -e "$home/state/.last-check" ] || fail "full pass did not update last-check"
   assert_contains "$(cat "$home/state/.watch-triage.log")" 'deferred=' "bounded sweep metrics missing"
   pass "partial pass resumes by identity and a real status surfaces within one budgeted slice"
@@ -85,12 +82,12 @@ test_timeout_does_not_consume_partial_output_or_starve_next() {
   checkpoint "$home" 15 6 > "$home/out" 2> "$home/err" || rc=$?
   [ "$rc" -eq 0 ] || fail "later check did not wake after timeout: $(cat "$home/out" "$home/err")"
   assert_contains "$(cat "$home/out")" 'b.check.sh' "next check did not run"
-  ! rg -q 'merged' "$home/out" || fail "partial timed-out output was delivered"
+  ! grep -q 'merged' "$home/out" || fail "partial timed-out output was delivered"
   rc=0
   checkpoint "$home" 15 6 0 > "$home/again.out" 2> "$home/again.err" || rc=$?
   [ "$rc" -eq 0 ] || fail "repeated first timeout blocked the later check"
   assert_contains "$(cat "$home/again.out")" 'b.check.sh' "later check starved on repeated timeout"
-  ! rg -q 'merged' "$home/again.out" || fail "repeated timeout delivered partial output"
+  ! grep -q 'merged' "$home/again.out" || fail "repeated timeout delivered partial output"
   pass "TERM-resistant repeated timeout discards partial output and never starves the next check"
 }
 
@@ -112,7 +109,7 @@ test_removed_and_added_checks_reconcile_by_identity() {
   checkpoint "$home" 12 5 > "$home/second.out" 2> "$home/second.err" || rc=$?
   [ "$rc" -eq 0 ] || fail "new check was not visited after restart: $(cat "$home/second.err")"
   assert_contains "$(cat "$home/second.out")" 'new-check' "inserted check was missed"
-  [ ! -s "$home/ran" ] || ! rg -q '^z$' "$home/ran" || fail "removed check ran"
+  [ ! -s "$home/ran" ] || ! grep -q '^z$' "$home/ran" || fail "removed check ran"
   pass "removed identity is skipped and an inserted check is scheduled during the unfinished pass"
 }
 
@@ -131,7 +128,7 @@ test_contribution_and_rejection_survive_early_wakes() {
   checkpoint "$home" 20 6 > "$home/second.out" 2> "$home/second.err" || rc=$?
   [ "$rc" -eq 0 ] || fail "rejected check did not wake"
   assert_contains "$(cat "$home/second.out")" 'rejected unauthenticated state checks' "known-bad unregistered check was accepted"
-  ! rg -q 'check.sh: untrusted' "$home/second.out" || fail "unregistered check executed"
+  ! grep -q 'check.sh: untrusted' "$home/second.out" || fail "unregistered check executed"
   pass "contribution output and rejected-check evidence survive separate early wakes"
 }
 
@@ -155,7 +152,7 @@ test_repeated_signals_cannot_starve_the_pass() {
     unlink "$home/state/.last-watcher-beat"
   done
   for id in a b c d e f; do
-    count=$(rg -c "^$id$" "$home/ran" 2>/dev/null || true)
+    count=$(grep -c "^$id$" "$home/ran" 2>/dev/null || true)
     [ "$count" = 1 ] || fail "continuous signals left check $id with $count executions"
   done
   pass "one signal per cycle still lets the finite check pass finish"
