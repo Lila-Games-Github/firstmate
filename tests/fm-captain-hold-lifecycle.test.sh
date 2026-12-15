@@ -4277,6 +4277,52 @@ for i,line in enumerate(lines):
   pass 'T4.4 owner clock re-asks without action; auto-release control refused; WP1 requires disposition'
 }
 
+# `pending` is the count the turn-end guard reads after every reply, so it must
+# count live holds from one backlog read, not one row read per open item.
+test_pending_counts_live_holds_from_one_backlog_read() {
+  local home out
+  home=$(hold_clock_home pending-count)
+  tasks_in "$home" add plain-work "Unheld work with no policy" >/dev/null || fail 'pending: plain task add failed'
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold owner-live-a --owner owner \
+    --title 'Live owner call A' --reason 'Pick A?' --scope 'work a' >/dev/null || fail 'pending: hold A failed'
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold owner-live-b --owner owner \
+    --title 'Live owner call B' --reason 'Pick B?' --scope 'work b' >/dev/null || fail 'pending: hold B failed'
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold owner-released --owner owner \
+    --title 'Released owner call' --reason 'Release?' --scope 'work c' >/dev/null || fail 'pending: hold C failed'
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold owner-closed --owner owner \
+    --title 'Closed owner call' --reason 'Close?' --scope 'work d' >/dev/null || fail 'pending: hold D failed'
+  hold_clock_now "$home" 2026-12-02T12:00:00Z hold self-lapsed --owner self \
+    --title 'Lapsed self gate' --reason 'Gate' --gate 'open thread' --gate-evidence 'seen open' \
+    --next-check 2026-12-02T13:00:00Z >/dev/null || fail 'pending: self hold failed'
+  printf 'Go.\n' > "$home/answer.txt"
+  run_captain "$home" answer owner-released --decision-file "$home/answer.txt" --release >/dev/null \
+    || fail 'pending: release failed'
+  run_captain "$home" answer owner-closed --decision-file "$home/answer.txt" >/dev/null \
+    || fail 'pending: close failed'
+  hold_clock_now "$home" 2026-12-02T12:10:00Z review self-lapsed --gate-state cleared \
+    --evidence 'thread resolved' >/dev/null || fail 'pending: self lapse failed'
+  out=$(run_captain "$home" pending) || fail 'pending: count failed'
+  [ "$out" = 2 ] || fail "pending: expected 2 live holds (A, B), got '$out'"
+  # The count needs no per-row read: a backend that refuses every row read
+  # still yields the same count.
+  cat > "$home/fakebin/tasks-axi" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" != show ] || exit 91
+exec "$REAL_TASKS_AXI" "$@"
+SH
+  chmod +x "$home/fakebin/tasks-axi"
+  out=$(run_captain "$home" pending) || fail 'pending: count read a row'
+  [ "$out" = 2 ] || fail "pending: single-read count drifted, got '$out'"
+  rm -f "$home/fakebin/tasks-axi"
+  # Known-bad control: a corrupt policy on an open row is refused by name.
+  sed -i '/owner-live-b/,/Hold policy: /s/"status":"active"/"status":"bogus"/' "$home/data/backlog.md"
+  if run_captain "$home" pending > "$home/bad.out" 2> "$home/bad.err"; then
+    fail 'pending: corrupt policy was counted'
+  fi
+  assert_grep 'invalid hold policy on owner-live-b' "$home/bad.err" 'pending: corrupt policy not named'
+  pass 'pending counts live holds from one backlog read and refuses a corrupt policy'
+}
+
 test_hold_clock_cases() {
   local source=${FM_HOLD_CLOCK_SOURCE:-$ROOT/tests/fixtures/hold-clock.json}
   local evidence=${FM_HOLD_CLOCK_EVIDENCE_DIR:-$TMP_ROOT/clock-evidence} id cases=0 controls=0
@@ -4320,6 +4366,7 @@ PYBAD
 test_hold_clock_cases
 [ "${FM_HOLD_CLOCK_ONLY:-0}" != 1 ] || exit 0
 
+test_pending_counts_live_holds_from_one_backlog_read
 test_uninventoried_report_decision_refuses_completion
 test_hold_decodes_a_bare_scalar_body_without_the_nonref_default
 test_retained_body_keeps_its_utf8_bytes

@@ -2,8 +2,16 @@
 """Internal codec for fm-captain-hold.sh; the backlog body is the only hold store.
 
 Reads a decoded task body on stdin. Commands: create, field NAME, review,
-question, project FILE ID, remove FILE ID. See fm-captain-hold.sh --help for
-the public interface. Question blocks are projections, never authority.
+question, project FILE ID, remove FILE ID, pending BACKLOG. See
+fm-captain-hold.sh --help for the public interface. Question blocks are
+projections, never authority.
+
+`pending BACKLOG` instead reads `<id>\t<state>\t<held>` open-row lines on stdin
+(tasks-axi's own list, in list order) and counts live holds from ONE read of
+the markdown backlog file, so a large backlog costs one parse rather than one
+row read per open item. It prints the count and exits 0; exits 4 printing the
+first open id whose policy is invalid; and exits 3 when the file's rows do not
+match the list one-for-one, so the caller falls back to per-row reads.
 """
 import argparse
 import datetime as dt
@@ -93,14 +101,50 @@ def project(path, identifier, content):
                 os.unlink(name)
 
 
+ROW = re.compile(r"- \[[ xX]\] ([A-Za-z0-9._-]+) - ")
+
+
+def pending(backlog, rows):
+    """Count live holds as the per-row loop in fm-captain-hold.sh does."""
+    seen, bodies, current = {}, {}, None
+    for line in Path(backlog).read_text().splitlines():
+        match = ROW.match(line)
+        if match:
+            current = match.group(1)
+            seen[current] = seen.get(current, 0) + 1
+            bodies.setdefault(current, [])
+        elif line.startswith("#"):
+            current = None
+        elif current is not None and line.startswith("  " + PREFIX):
+            bodies[current].append(line[2:])
+    count = 0
+    for row in rows:
+        identifier, _state, held = row.split("\t")
+        if seen.get(identifier) != 1:
+            return 3, ""
+        try:
+            record = policy("\n".join(bodies[identifier]))
+        except Exception:  # Any refusal is the per-row loop's invalid policy.
+            return 4, identifier
+        status = record["status"] if record else ""
+        if status == "lapsing" or (status == "active" and held == "yes"):
+            count += 1
+    return 0, str(count)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["create", "field", "review", "finish-lapse", "remind", "question", "project", "remove"])
+    parser.add_argument("command", choices=["create", "field", "review", "finish-lapse", "remind", "question", "project", "remove", "pending"])
     parser.add_argument("extra", nargs="*")
     for name in ("owner", "scope", "gate", "gate-evidence", "next-check", "quiet-until", "question",
                  "cost-per-hour", "origin", "now", "gate-state", "evidence", "authority-ref"):
         parser.add_argument("--" + name, default="")
     args = parser.parse_args()
+    if args.command == "pending":
+        require(len(args.extra) == 1, "pending needs the backlog file")
+        status, out = pending(args.extra[0], [r for r in sys.stdin.read().splitlines() if r])
+        print(out)
+        sys.exit(status)
     body = sys.stdin.read()
     record = policy(body)
     if args.command == "create":
