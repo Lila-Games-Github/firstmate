@@ -175,6 +175,7 @@ rules_err=$(jq -r --argjson verified_harnesses "$VERIFIED_HARNESSES" --argjson c
     or ($p | has("model") and ((.model | type) != "string" or (.model | length) == 0))
     or ($p | has("effort") and ((.effort | type) != "string" or (.effort | length) == 0))
     or ($p | has("provider") and (provider_id(.provider) | not))
+    or ($p | has("prepaid_preference") and (.prepaid_preference | type) != "boolean")
     or ($p | has("floor") and floor_bad(.floor; false));
   def duplicate_profiles($items):
     ($items | map([(.harness // .surface), (.model // null), (.effort // null)] | @json)) as $keys
@@ -189,8 +190,8 @@ rules_err=$(jq -r --argjson verified_harnesses "$VERIFIED_HARNESSES" --argjson c
   elif any((.rules // [])[]; (profiles(.use) | length) == 0) then "each rule needs at least one use profile"
   elif any((.rules // [])[]; has("approval") and .approval != "captain") then "approval must be \"captain\" when present"
   elif any((.rules // [])[]; has("select") and ((.select | type) != "string" or (.select | length) == 0)) then "select must be a non-empty string"
-  elif any((.rules // [])[]; has("select") and .select != "quota-balanced") then
-    "unknown select: " + ([.rules[] | select(has("select") and .select != "quota-balanced") | .select] | unique | join(", "))
+  elif any((.rules // [])[]; .select as $s | has("select") and (["quota-balanced", "ordered", "ranked"] | index($s) == null)) then
+    "unknown select: " + ([.rules[] | .select as $s | select(has("select") and (["quota-balanced", "ordered", "ranked"] | index($s) == null)) | .select] | unique | join(", "))
   elif any((.rules // [])[]; has("floor") and floor_bad(.floor; true)) then "rule floor needs scope, min_percent 0..100, and provider matching ^[a-z0-9]+(-[a-z0-9]+)*\\z"
   elif any((.rules // [])[] | profiles(.use)[]; profile_bad(.)) then "each use profile needs harness; model, effort, and floor must be well formed, and provider must match ^[a-z0-9]+(-[a-z0-9]+)*\\z when present"
   elif any((.rules // [])[]; duplicate_profiles(profiles(.use))) then "each rule use must not contain duplicate harness, model, and effort profiles"
@@ -361,7 +362,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
     end;
   def evidence($rows):
     $rows | map({scope, status, pct: (.effectivePercentRemaining // null), runway: (.runway.status // null), spendPriority: (.selection.spendPriority // null)});
-  def evaluate($c):
+  def evaluate($c; $policy):
     (provider_of($c)) as $p |
     if $constraints.allowed_reviewer_families and (($constraints.allowed_reviewer_families | index($p)) == null) then {profile: $c, provider: $p, eligible: false, reason: "reviewer family outside allowed_reviewer_families"}
     elif $constraints.different_from_author == true and ($evidence.author_family // null) == null then {profile: $c, provider: $p, eligible: false, reason: "author family evidence missing"}
@@ -374,7 +375,12 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
       (applicable($p; ($c.model // ""))) as $rows |
       (evidence($rows)) as $bounds |
       (floor_state($c.floor; $p)) as $profile_floor_state |
-      if any($rows[]; (.runway.status // "") == "exhausted_now") then
+      if ($policy == "ordered" or $policy == "ranked") and
+         $c.prepaid_preference == true and prov($p).credits.unit == "usd" and
+         (prov($p).credits.remaining | type) == "number" and prov($p).credits.remaining <= 0 then
+        {profile: $c, provider: $p, bounds: $bounds, eligible: false,
+         reason: "prepaid credits exhausted: quota-axi provider \($p) credits.remaining=\(prov($p).credits.remaining) USD"}
+      elif any($rows[]; (.runway.status // "") == "exhausted_now") then
         ($rows | map(select((.runway.status // "") == "exhausted_now")) | first) as $bad |
         {profile: $c, provider: $p, bounds: $bounds, scope: $bad.scope, pct: ($bad.effectivePercentRemaining // null), runway: $bad.runway.status, eligible: false, reason: "runway exhausted_now at \($bad.scope)"}
       elif any($rows[]; .status == "known" and (.effectivePercentRemaining | type) == "number" and .effectivePercentRemaining <= 0) then
@@ -412,29 +418,54 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
    else profiles($rule.use)
    end) as $answer_use |
   (if $choice != "default" and $rule == null then {invalid: "rule \($choice) is not in the rules file"}
-   elif $rule == null then {source: "default", use: profiles($cfg.default // null), note: "no rule matched"}
+   elif $rule == null then {source: "default", use: profiles($cfg.default // null), note: "no rule matched", policy: "legacy"}
    elif ($rule.approval // "") == "captain" then {source: $choice, escalate: "rule requires the captain'"'"'s explicit approval before dispatch"}
    elif $rule_floor_state == "unknown" then {source: $choice, escalate: "rule \($choice) floor \($rule.floor.provider)/\($rule.floor.scope) is unverifiable"}
    elif $rule_floor_state == "below"
-     then {source: "default", use: profiles($cfg.default // null), note: "rule \($choice) floor \($rule.floor.scope) below \($rule.floor.min_percent)%: fall through to default"}
-   else {source: $choice, use: profiles($rule.use), note: "rule matched"} end) as $sel |
+     then {source: "default", use: profiles($cfg.default // null), note: "rule \($choice) floor \($rule.floor.scope) below \($rule.floor.min_percent)%: fall through to default", policy: "legacy"}
+   else {source: $choice, use: profiles($rule.use), note: "rule matched", policy: ($rule.select // "legacy")} end) as $sel |
   {
     model: $r.model, latency_ms: $lat, tokens: ($r.usage // null),
     rule: $choice,
     rule_when: (if $rule == null then $none_criterion else $rule.when end | .[0:60]),
-    confidence: $a.confidence, probabilities: $a.probabilities
+    confidence: $a.confidence, probabilities: $a.probabilities,
+    selection_policy: (if $rule == null then "default" else ($rule.select // "legacy") end)
   } as $ev |
   if $sel.invalid then $ev + {status: "error", reason: $sel.invalid}
   elif $a.confidence < ($floor | tonumber) then
-    $ev + {status: "ambiguous", reason: "confidence \($a.confidence) below floor \($floor)", candidates: ($answer_use | map(evaluate(.)))}
+    $ev + {status: "ambiguous", reason: "confidence \($a.confidence) below floor \($floor)", candidates: ($answer_use | map(evaluate(.; ($sel.policy // "legacy"))))}
   elif $sel.escalate then
-    $ev + {status: "escalate", reason: $sel.escalate, candidates: ($answer_use | map(evaluate(.)))}
+    $ev + {status: "escalate", reason: $sel.escalate, candidates: ($answer_use | map(evaluate(.; ($sel.policy // "legacy"))))}
   elif ($sel.use | length) == 0 then $ev + {status: "escalate", reason: "no profiles configured for \($sel.source)", note: $sel.note, candidates: []}
   else
-    ($sel.use | map(evaluate(.))) as $cands |
+    ($sel.use | map(evaluate(.; $sel.policy))) as $cands |
     ([$cands[] | select(.profile.surface? == "playbot" and .eligible)] | first) as $playbot |
     ([$cands[] | select(.eligible and ((.unranked // false) | not))]) as $elig |
     ([$cands[] | select(.unranked)]) as $unranked |
+    (if $sel.policy == "ordered" then ([$cands[] | select(.eligible)] | first)
+     elif $sel.policy == "ranked" then
+       ([$elig[] | select(.profile.prepaid_preference == true and .provider != null and
+          (prov(.provider).credits.unit == "usd") and
+          ((prov(.provider).credits.remaining | type) == "number") and
+          prov(.provider).credits.remaining > 0)]) as $prepaid |
+       (if ($prepaid | length) > 0 then $prepaid else $elig end) as $pool |
+       (if ($pool | length) == 0 then null else $pool | max_by(.spendPriority) end)
+     else null end) as $explicit |
+    if $sel.policy == "ordered" and $explicit != null then
+      $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $explicit,
+        selection_reason: "first eligible profile in listed order", routing_rule: $sel.source}
+    elif $sel.policy == "ranked" and $explicit != null then
+      ([$elig[] | select(.profile.prepaid_preference == true and .provider != null and
+        prov(.provider).credits.unit == "usd" and
+        (prov(.provider).credits.remaining | type) == "number" and
+        prov(.provider).credits.remaining > 0)]) as $prepaid |
+      (if ($prepaid | length) > 0 then $prepaid else $elig end) as $pool |
+      if ([$pool[] | select(.spendPriority == $explicit.spendPriority)] | length) > 1 then
+        $ev + {status: "escalate", reason: "genuine spendPriority tie", note: $sel.note, candidates: $cands}
+      else $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $explicit,
+        selection_reason: (if ($prepaid | length) > 0 then "prepaid preference then highest spendPriority" else "highest spendPriority among eligible candidates" end),
+        routing_rule: $sel.source} end
+    elif $sel.policy == "legacy" or $sel.policy == "quota-balanced" then
     if $playbot != null then $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $playbot,
       selection_reason: "eligible Playbot profile has priority",
       fallback: ([$sel.use[] | select(. != $playbot.profile)] | first),
@@ -452,6 +483,8 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
            else {} end)
       end
     end
+    else $ev + {status: "escalate", reason: "no rankable eligible candidate", note: $sel.note, candidates: $cands}
+    end
   end') || emit_error "resolution failed"
 
 record_decision "$RESULT"
@@ -468,6 +501,7 @@ TEXT=$(jq -r '
   (if .reason then "  reason: \(.reason | flat)" else empty end),
   (if .note then "  note: \(.note | flat)" else empty end),
   (if .unranked_note then "  note: \(.unranked_note | flat)" else empty end),
+  (if .rule != "default" and .status != "error" and (.selection_policy // "legacy") == "legacy" then "  advisory: rule has no explicit select policy; legacy Playbot precedence remains active" else empty end),
   (.candidates[]? | "  candidate: \((.profile.harness // .profile.surface) | flat):\(show(.profile.model))"
       + (if .provider then "  provider=\(.provider | flat)" else "" end)
       + (if .scope then "  scope=\(.scope | flat)  remaining=\(show(.pct))%  spendPriority=\(show(.spendPriority))  runway=\(show(.runway))" else "" end)

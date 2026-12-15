@@ -589,9 +589,10 @@ This section is the single owner of the canonical schema and its per-field seman
       "constraints": { "allowed_reviewer_families": ["claude"], "different_from_author": true, "required_capabilities": ["real-device"] },
       "approval": "captain",
       "floor": { "scope": "<quota-axi scope>", "min_percent": 20, "provider": "<quota-axi provider>" },
+      "select": "ordered",
       "use": [
-        { "harness": "<adapter>", "model": "<optional model>", "effort": "<low|medium|high|xhigh|max|ultra, optional>", "provider": "<optional quota-axi provider>", "floor": { "scope": "<quota-axi scope>", "min_percent": 50 } },
-        { "surface": "playbot", "model": "gpt-6.2-sol", "effort": "medium" }
+        { "surface": "playbot", "model": "gpt-6.2-sol", "effort": "medium", "prepaid_preference": true },
+        { "harness": "<adapter>", "model": "<optional model>", "effort": "<low|medium|high|xhigh|max|ultra, optional>", "provider": "<optional quota-axi provider>", "floor": { "scope": "<quota-axi scope>", "min_percent": 50 } }
       ],
       "why": "<optional rationale that helps firstmate choose>"
     }
@@ -610,7 +611,14 @@ Pass local evidence with `--capability-evidence FILE`, containing `{"source":"<l
 Both `use` and the optional top-level `default` accept either one profile object or a non-empty array of profile objects.
 The single-object form stays fully backward-compatible; an ordinary profile needs `harness`, while a Playbot lane profile has `surface: "playbot"`, a catalog-listed `model`, and a supported `effort`, with no `harness`.
 Bootstrap and typed resolution read `${PLAYBOT_HARNESS_HOME:-~/.playbot/harness}/playbot-model-catalog.json`, the same catalog as `bin/fm-playbot-lanes.mjs`, and report an unreadable catalog, unlisted model, or unsupported effort as an actionable configuration error.
-Playbot profiles take priority in array order when a matching Playbot project, working lane control, a selectable catalog model, and usable quota make them available; when any of those fails, including Playbot quota exhaustion, use the rule's next profile.
+For typed resolution, a rule may declare `select: "ordered"` to take its first eligible listed profile, or `select: "ranked"` to use spendPriority among eligible profiles.
+An undeclared `select` and the top-level default retain the legacy position-independent Playbot precedence and all existing fallback, approval, quota-floor, and uncertainty behavior; the resolver emits a non-blocking migration advisory for an undeclared matched rule.
+The existing `select: "quota-balanced"` value also retains legacy selection behavior.
+In an opted-in ranked rule, `prepaid_preference: true` gives a profile priority over equally eligible ordinary profiles only when quota-axi reports a measured positive USD credit balance for its declared provider; spendPriority ranks candidates within that preference group.
+Confirmed zero USD credits in that provider's quota-axi row make a prepaid profile ineligible and the resolver names that row as the exhaustion source.
+An unavailable balance or generic quota-exceeded or rate-limit response does not establish exhausted credits; unmapped Playbot quota stays unknown, never a measured balance or unlimited capacity.
+The dispatch adapter owns retries and delivery after selection; the resolver makes no retry or network probe for those responses.
+For a generic private migration, list the preferred profile first and declare `select: "ordered"`; use `select: "ranked"` with `prepaid_preference: true` and an explicit provider only where measured prepaid credits should outrank spendPriority.
 Profile `model` and `effort` fields and rule `why` are optional.
 Rule `approval` and `floor`, and profile `provider` and `floor` are optional declarations that only [typed dispatch resolution](#typed-dispatch-resolution-env-typesafe_api_key) applies in code; without that opt-in they are inert, and firstmate's own intake reads them as ordinary hints.
 The resolver supplies the fixed neutral Choice option `No listed rule applies to this task.` for work that matches no listed rule.
@@ -771,7 +779,7 @@ A clear mismatch requires `owner` override category and a free-text reason; a ru
 Relaunches retain their original routing metadata, batch spawns validate each task separately, and existing Playbot chats validate their persisted model and effort before a new task is sent.
 When on and at least one rule exists, the tool sends the project name and the whole brief as state and asks one Choice question whose options are every rule's `when` plus the fixed neutral option for no matching rule; the model never sees quota, catalogs, `why`, `use`, or approvals.
 An absent rules file, a default-only file, or `rules: []` returns the non-clear reason `no rules to match` without a model or quota request, leaving firstmate's existing routing in control; an existing but unreadable or malformed rules file, including a broken symlink, remains an actionable exit 2 configuration error.
-Everything after the answer runs in code: the confidence floor, the matched rule's `approval` and `floor`, each candidate's `provider` and `floor`, every applicable account-wide and model/product row from one `quota-axi --json` snapshot, Playbot-first eligibility, and the numeric `spendPriority` argmax for harness candidates using each candidate's limiting row.
+Everything after the answer runs in code: the confidence floor, the matched rule's `approval` and `floor`, each candidate's `provider` and `floor`, every applicable account-wide and model/product row from one `quota-axi --json` snapshot, and the matched rule's selection policy from "Crew dispatch profiles" above.
 Known applicable rows from a provider with partial quota semantics remain rankable; rows whose own status is not known remain unrankable.
 Any applicable `exhausted_now` row or known zero bound makes that candidate ineligible, and a known profile-floor shortfall does the same before unrelated quota uncertainty is considered.
 Missing or nonnumeric `spendPriority` evidence is never ranked, and every candidate is printed beside its evidence or the reason it was not rankable, including on ambiguous and approval-gated outcomes that emit no profile.
