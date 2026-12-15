@@ -54,7 +54,7 @@ def read_json(path):
 def config():
     c = read_json(CONFIG)
     require(isinstance(c, dict) and set(c) == {'repository', 'base', 'project', 'channel', 'authors'}, 'review-post.json: expected repository, base, project, channel, authors')
-    require(isinstance(c['repository'], str) and REPO.fullmatch(c['repository']), 'review-post.json: invalid repository')
+    require(isinstance(c['repository'], str) and len(c['repository']) <= 200 and REPO.fullmatch(c['repository']), 'review-post.json: invalid repository')
     for field in ('base', 'project', 'channel'):
         require(isinstance(c[field], str) and c[field].strip(), f'review-post.json: invalid {field}')
     require(isinstance(c['authors'], dict), 'review-post.json: invalid authors')
@@ -209,7 +209,7 @@ def review_marker(c, number, head, task):
     return f'<!-- fm-review-post v1 {c["repository"].lower()}#{number}@{head} task={task} -->'
 
 def github_reviews(c, number):
-    return list(pages(c, f'pulls/{number}/reviews', '.[]|[.id,.commit_id,((.body//"")[:180])]|@json', 10))
+    return list(pages(c, f'pulls/{number}/reviews', '.[]|[.id,.commit_id,((.body//"")[:500])]|@json', 5))
 
 def find_review(c, number, head, task):
     marker = review_marker(c, number, head, task)
