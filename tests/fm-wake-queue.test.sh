@@ -176,8 +176,9 @@ SH
   grep -F "check: $check_file: merged: https://example.test/pr/1" "$out" >/dev/null || fail "watcher did not print check wake"
   FM_STATE_OVERRIDE="$state" "$DRAIN" > "$drain_out" || fail "drain after check wake failed"
   grep "$(printf '\tcheck\t')" "$drain_out" | grep -F "$check_file" | grep -F 'merged: https://example.test/pr/1' >/dev/null || fail "check wake was not queued"
-  [ -e "$state/.last-check" ] || fail "check cadence marker was not written after queue append"
-  pass "registered custom check output is queued before cadence suppression"
+  [ -e "$state/.check-pass" ] || fail "check cursor was not preserved after queue append"
+  [ ! -e "$state/.last-check" ] || fail "incomplete check pass advanced its cadence marker"
+  pass "registered custom check output is queued with pass progress preserved"
 }
 
 test_atomic_double_drain() {

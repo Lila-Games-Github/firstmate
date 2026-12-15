@@ -312,7 +312,7 @@ family_for_basename() {
     fm-tool-update-check.test.sh|\
     fm-mail.test.sh|fm-mail-check.test.sh|\
     fm-turnend-foreign-owner-arm-fix.test.sh|\
-    fm-wake-outcomes.test.sh|fm-wake-queue.test.sh|fm-watch-arm.test.sh|fm-watch-checkpoint.test.sh|fm-watch-recovery-loop.test.sh|\
+    fm-wake-outcomes.test.sh|fm-wake-queue.test.sh|fm-watch-arm.test.sh|fm-watch-checkpoint.test.sh|fm-watch-check-sweep-budget.test.sh|fm-watch-recovery-loop.test.sh|\
     fm-watch-triage.test.sh|fm-task-inbox.test.sh|\
     fm-watcher-lock.test.sh|fm-inactive-reconcile.test.sh)
       printf '%s\n' watcher-wake-lock
@@ -418,7 +418,7 @@ family_for_basename() {
     fm-remote-entrypoint.test.sh|fm-remote-secondmate-parent-binding.test.sh|\
     fm-send-remote-delivery.test.sh|fm-spawn-pool-base-freshen.test.sh|\
     fm-test-fixture-cleanup.test.sh|fm-test-fixtures.test.sh|\
-    fm-voice-relay.test.sh|fm-wake-drain-open-decisions-cursor.test.sh|\
+    fm-voice-relay.test.sh|fm-routing-discover.test.sh|fm-wake-drain-open-decisions-cursor.test.sh|\
     fm-wake-drain-open-decisions.test.sh|fm-wake-drain-outcome-backstop.test.sh)
       printf '%s\n' standalone
       ;;
@@ -736,6 +736,7 @@ tests/fm-dispatch-resolve.test.sh 4397
 tests/fm-documentation-audiences.test.sh 847
 tests/fm-extension-binding.test.sh 9053
 tests/fm-farm-results.test.sh 9007
+tests/fm-fix-stage-acceptance.test.sh 1450
 tests/fm-fix-stage.test.sh 16580
 tests/fm-fresh-reader.test.sh 300
 tests/fm-fleet-snapshot-view.test.sh 17465
@@ -765,6 +766,8 @@ tests/fm-live-gate.test.sh 1755
 tests/fm-local-validation.test.sh 160
 tests/fm-mail-check.test.sh 9162
 tests/fm-mail.test.sh 9703
+tests/fm-mechanical-qualify.test.sh 1215
+tests/fm-model-adopt.test.sh 700
 tests/fm-muse-harness.test.sh 40970
 tests/fm-muse-signals-live-e2e.test.sh 77
 tests/fm-nm-test-contract.test.sh 128
@@ -791,6 +794,8 @@ tests/fm-pr-decide.test.sh 8505
 tests/fm-pr-owner.test.sh 2700
 tests/fm-pr-wait.test.sh 600
 tests/fm-pr-reviewers.test.sh 273
+tests/fm-review-post.test.sh 2670
+tests/fm-review-plan.test.sh 2000
 tests/fm-pr-state-live-e2e.test.sh 45
 tests/fm-pr-state.test.sh 531
 tests/fm-ticket-pr-check.test.sh 340
@@ -802,6 +807,7 @@ tests/fm-public-followup.test.sh 153508
 tests/fm-quota-array-dispatch-live-e2e.test.sh 71
 tests/fm-quota-choose.test.sh 1484
 tests/fm-routing-ledger.test.sh 700
+tests/fm-routing-discover.test.sh 400
 tests/fm-remote-backlog-handoff.test.sh 73123
 tests/fm-remote-child-check.test.sh 1000
 tests/fm-remote-doctor.test.sh 13889
@@ -874,7 +880,8 @@ tests/fm-wake-drain-unread-status.test.sh 16169
 tests/fm-wake-outcomes.test.sh 42703
 tests/fm-wake-queue.test.sh 85252
 tests/fm-watch-arm.test.sh 68479
-tests/fm-watch-checkpoint.test.sh 6076
+tests/fm-watch-check-sweep-budget.test.sh 102936
+tests/fm-watch-checkpoint.test.sh 119206
 tests/fm-watch-recovery-loop.test.sh 58946
 tests/fm-watch-triage.test.sh 697969
 tests/fm-watcher-lock.test.sh 108940
@@ -1575,7 +1582,7 @@ families_for_changed_path() {
     bin/fm-quota-choose.sh)
       printf '%s\n' "__script__:fm-quota-choose.test.sh"
       ;;
-    bin/fm-dispatch-resolve.sh)
+    bin/fm-dispatch-resolve.sh|bin/fm-routing-decision.py)
       printf '%s\n' "__script__:fm-dispatch-resolve.test.sh"
       ;;
     bin/fm-routing-ledger.py|bin/fm-routing-prices.json)

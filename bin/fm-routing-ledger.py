@@ -1,12 +1,19 @@
 #!/usr/bin/env python3
-"""Append task routing evidence and summarize it. See docs/configuration.md."""
+"""Append task routing evidence and summarize it. See docs/configuration.md.
+
+Farm delivery receipts are a recording-time snapshot of observed requests, not
+their duration, result, or necessity. A receipt's "unknown" state describes
+message delivery, not a test failure.
+"""
 
 import argparse
 from contextlib import closing
 import datetime as dt
 import json
+import hashlib
 import os
 from pathlib import Path
+import re
 import sqlite3
 import statistics
 
@@ -21,6 +28,7 @@ PRICES = ROOT / "bin" / "fm-routing-prices.json"
 ROUTING_KEYS = ("routing_rule", "routing_provider", "routing_harness", "routing_model",
                 "routing_effort", "routing_started_at", "routing_instance_id")
 SIGNALS = {"captain-correction": "captain_corrected", "review-rejection": "captain_rejected"}
+FARM_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 
 
 def fields(path):
@@ -409,6 +417,90 @@ def routing_missing(meta):
     return sorted(missing, key=ROUTING_KEYS.index)
 
 
+def farm_requests(meta, state, task_id):
+    """Read only owner directories derived from this routing instance's generations."""
+    instance = meta.get("routing_instance_id")
+    current = meta.get("spawn_gen")
+    if not instance or not current:
+        return {"count": None, "generations": {}, "complete": False,
+                "reason": "routing instance or worker generation absent", "snapshot": "recording time"}
+    generations = meta.get("routing_spawn_gens", "").split(",") if meta.get("routing_spawn_gens") else [instance, current]
+    generations = list(dict.fromkeys(generations))
+    problems = []
+    if not generations or generations[0] != instance or generations[-1] != current or any(
+            not FARM_ID.fullmatch(gen) for gen in generations):
+        return {"count": None, "generations": {}, "complete": False,
+                "reason": "worker generation history does not match routing instance", "snapshot": "recording time"}
+    if len(generations) != int(meta.get("routing_relaunches", "0")) + 1:
+        problems.append("worker generation history incomplete")
+    if state.is_symlink() or (state / "farm-delivery").is_symlink() or (state / "farm-bindings").is_symlink():
+        raise ValueError("farm receipt or binding root is symlinked")
+    home = Path(meta.get("home") or os.environ.get("FM_HOME") or state.parent).resolve()
+    state = state.resolve()
+    per_generation = {}
+    distinct = set()
+    for gen in generations:
+        identity = {"kind": meta.get("kind", ""), "spawn_gen": gen}
+        if identity["kind"] == "lane":
+            identity.update({key: meta.get(key, "") for key in
+                             ("playbot_project", "playbot_workspace", "playbot_thread")})
+        binding = {"schema": "fm-farm-worker.v1", "home": str(home), "state": str(state),
+                   "task": task_id, "identity": identity}
+        raw = json.dumps(binding, sort_keys=True, separators=(",", ":"))
+        owner = hashlib.sha256(raw.encode()).hexdigest()
+        directory = state / "farm-delivery" / owner
+        bound = state / "farm-bindings" / (owner + ".json")
+        per_generation[gen] = []
+        if directory.is_symlink():
+            problems.append("symlinked receipt directory for generation " + gen)
+            continue
+        if not directory.exists():
+            continue
+        if not directory.is_dir():
+            problems.append("invalid receipt directory for generation " + gen)
+            continue
+        try:
+            if bound.is_symlink() or json.loads(bound.read_text()) != binding:
+                raise ValueError("binding mismatch")
+        except (OSError, ValueError) as error:
+            problems.append("binding unreadable or mismatched for generation %s: %s" % (gen, error))
+            continue
+        try:
+            paths = list(directory.iterdir())
+        except OSError as error:
+            problems.append("receipts unreadable for generation %s: %s" % (gen, error))
+            continue
+        for path in paths:
+            rid = path.name[:-5] if path.name.endswith(".json") else ""
+            if not FARM_ID.fullmatch(rid) or path.is_symlink() or not path.is_file():
+                problems.append("invalid receipt path for generation %s: %s" % (gen, path.name))
+                continue
+            try:
+                receipt = json.loads(path.read_text())
+                if not isinstance(receipt, dict) or any((receipt.get(key) != value for key, value in (
+                        ("schema", "fm-farm-delivery.v1"), ("owner", owner), ("request", rid),
+                        ("task", task_id), ("identity", identity)))):
+                    raise ValueError("receipt identity mismatch")
+            except (OSError, ValueError) as error:
+                problems.append("receipt %s for generation %s unreadable or mismatched: %s" % (rid, gen, error))
+                continue
+            per_generation[gen].append(rid)
+            distinct.add(rid)
+        per_generation[gen].sort()
+    return {"count": len(distinct) if distinct else None, "generations": per_generation,
+            "complete": not problems and bool(distinct),
+            "reason": "; ".join(problems) if problems else (None if distinct else "no observed receipts"),
+            "snapshot": "recording time"}
+
+
+def farm_snapshot(meta, state, task_id):
+    try:
+        return farm_requests(meta, state, task_id)
+    except (OSError, ValueError, TypeError) as error:
+        return {"count": None, "generations": {}, "complete": False,
+                "reason": "farm receipt collection failed: %s" % error, "snapshot": "recording time"}
+
+
 def record(args):
     meta = fields(Path(args.meta))
     missing = routing_missing(meta)
@@ -425,6 +517,7 @@ def record(args):
         "project": meta.get("project"),
         "kind": meta.get("kind"), "delivery_mode": meta.get("mode"),
         "routing": {"rule": meta.get("routing_rule") or "unrecorded", "override_reason": meta.get("routing_reason"),
+                    "override_category": meta.get("routing_category"), "decision_outcome": meta.get("routing_outcome"),
                     "provider": meta.get("routing_provider"), "harness": meta.get("routing_harness", meta.get("harness")),
                     "model": meta.get("routing_model", meta.get("model")), "effort": meta.get("routing_effort", meta.get("effort")),
                     "quota_snapshot": json.loads(meta["routing_quota"]) if meta.get("routing_quota") else None,
@@ -436,6 +529,7 @@ def record(args):
         "outcome": {"landed": args.outcome == "landed", "method": args.method,
                     **signal_outcome(selected, store_reason or bind_reason)},
         **status, **pipeline_rounds(meta, args.id, start), "relaunches": int(meta.get("routing_relaunches", "0")),
+        "farm_requests": farm_snapshot(meta, state, args.id),
         "learning_candidates": sorted(selected),
         "cost": cost(meta, start) if start is not None else
         {"sessions": [], "usd_estimate": None, "reason": "start time absent from legacy metadata"},
@@ -499,6 +593,7 @@ def summary(args):
     ledger = Path(args.data) / "routing-ledger.jsonl"
     candidates, _ = learning_candidates(args.state) if args.state else ({}, None)
     rows = [json.loads(line) for line in ledger.read_text().splitlines()] if ledger.is_file() else []
+    source_rows = len(rows)
     if args.include_playbot:
         if not args.state:
             raise ValueError("--include-playbot requires --state for lane identity exclusion")
@@ -525,6 +620,12 @@ def summary(args):
     for row in rows:
         if args.from_date <= row["ended_at"][:10] <= args.to_date:
             groups.setdefault(row["routing"]["rule"], []).append(row)
+    selected = [row for group in groups.values() for row in group]
+    outcomes = [row.get("routing", {}).get("decision_outcome") for row in selected]
+    print("# routing_coverage source_rows=%d selected_rows=%d recorded=%d clear_adhered=%d authorized_overrides=%d recorded_fallbacks=%d unexplained_mismatches=%d" % (
+        source_rows, len(selected), sum(value is not None for value in outcomes),
+        outcomes.count("clear-adhered"), outcomes.count("owner-override"),
+        outcomes.count("recorded-fallback"), sum(value not in (None, "clear-adhered", "owner-override", "recorded-fallback") for value in outcomes)))
     print("rule\ttasks\tlanded_share\tmedian_rounds\trejected_or_corrected\tcost_coverage\tmedian_cost_usd\tcost_per_landing_usd")
     for rule, rows in sorted(groups.items()):
         landed = sum(x["outcome"]["landed"] is True for x in rows)

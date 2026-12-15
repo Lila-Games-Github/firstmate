@@ -33,12 +33,14 @@ PR_COMMENT_RELAY_TIMEOUT=${FM_STOCK_BASH_PR_COMMENT_RELAY_TIMEOUT:-90}
 PR_WAIT_TIMEOUT=${FM_STOCK_BASH_PR_WAIT_TIMEOUT:-30}
 FRESH_READER_TIMEOUT=${FM_STOCK_BASH_FRESH_READER_TIMEOUT:-30}
 FIX_STAGE_TIMEOUT=${FM_STOCK_BASH_FIX_STAGE_TIMEOUT:-90}
+DISPATCH_DECISION_TIMEOUT=${FM_STOCK_BASH_DISPATCH_DECISION_TIMEOUT:-60}
+DISPATCH_LAUNCH_TIMEOUT=${FM_STOCK_BASH_DISPATCH_LAUNCH_TIMEOUT:-90}
 REQUEST_INTAKE_TIMEOUT=${FM_STOCK_BASH_REQUEST_INTAKE_TIMEOUT:-120}
 HOLD_CLOCK_TIMEOUT=${FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|request-intake|owner-authority|hold-clock]" >&2
+    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|dispatch-decision|dispatch-launch|request-intake|owner-authority|hold-clock]" >&2
     exit 2
   fi
   selected=$2
@@ -75,6 +77,8 @@ validate_timeout FM_STOCK_BASH_PR_COMMENT_RELAY_TIMEOUT "$PR_COMMENT_RELAY_TIMEO
 validate_timeout FM_STOCK_BASH_PR_WAIT_TIMEOUT "$PR_WAIT_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FRESH_READER_TIMEOUT "$FRESH_READER_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FIX_STAGE_TIMEOUT "$FIX_STAGE_TIMEOUT"
+validate_timeout FM_STOCK_BASH_DISPATCH_DECISION_TIMEOUT "$DISPATCH_DECISION_TIMEOUT"
+validate_timeout FM_STOCK_BASH_DISPATCH_LAUNCH_TIMEOUT "$DISPATCH_LAUNCH_TIMEOUT"
 validate_timeout FM_STOCK_BASH_REQUEST_INTAKE_TIMEOUT "$REQUEST_INTAKE_TIMEOUT"
 
 # shellcheck source=bin/fm-timeout-lib.sh
@@ -156,9 +160,9 @@ run_consumer wake-outcomes "wake outcome acknowledgement and custom checks" "$WA
   "$STOCK_BASH" "$ROOT/tests/fm-wake-outcomes.test.sh"
 run_consumer fleet "fleet snapshot and view" "$FLEET_TIMEOUT" 18 \
   "$STOCK_BASH" "$ROOT/tests/fm-fleet-snapshot-view.test.sh"
-# Keep the oversized parsed-backlog route separate from the 59-case suite.
+# Keep the oversized parsed-backlog route separate from the 60-case suite.
 # Its own bound preserves a verdict when that CPU-heavy route stalls on Bash 3.2.
-run_consumer bearings "Bearings snapshot" "$BEARINGS_TIMEOUT" 59 \
+run_consumer bearings "Bearings snapshot" "$BEARINGS_TIMEOUT" 60 \
   env FM_BEARINGS_TEST_SKIP_OVERSIZED=1 \
   "$STOCK_BASH" "$ROOT/tests/fm-bearings-snapshot.test.sh"
 run_consumer oversized "Bearings oversized parsed-backlog route" "$BEARINGS_OVERSIZED_TIMEOUT" 1 \
@@ -216,7 +220,7 @@ run_consumer pr-owner "PR owner URL lookup and delivery" "$PR_OWNER_TIMEOUT" 4 \
 run_consumer farm-results "fallback farm-result delivery and submit worker binding" "$FARM_RESULTS_TIMEOUT" 9 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-farm-results.test.sh"
 # The watcher starts fm-pr-comment-relay.py, which delivers through fm-send.sh and queues wakes through fm-wake-lib.sh.
-run_consumer pr-comment-relay "PR comment relay delivery, cursor and failure wake" "$PR_COMMENT_RELAY_TIMEOUT" 10 \
+run_consumer pr-comment-relay "PR comment relay delivery, cursor and failure wake" "$PR_COMMENT_RELAY_TIMEOUT" 15 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-pr-comment-relay.test.sh"
 remote_landing_assertions=14
 [ "${FM_SKIP_TESTFARM:-}" != 1 ] || remote_landing_assertions=11
@@ -231,11 +235,15 @@ run_consumer remote-landing "remote branch import and workstation landing" "$MER
   "$STOCK_BASH" "$ROOT/tests/fm-remote-landing.test.sh"
 run_consumer remote-export "remote local-only brief launch and promotion" "$MERGE_TIMEOUT" 1 \
   env FM_TASK_DELIVERY_TEST_ONLY=remote-local "$STOCK_BASH" "$ROOT/tests/fm-task-delivery.test.sh"
-run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$MERGE_TIMEOUT" 1 \
+run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$MERGE_TIMEOUT" 4 \
   "$STOCK_BASH" "$ROOT/tests/fm-remote-child-check.test.sh"
 # Covers watcher scan/surface, PR and merge boundaries, and board projection.
 run_consumer fix-stage "per-fix stage boundaries and consumers" "$FIX_STAGE_TIMEOUT" 10 \
   "$STOCK_BASH" "$ROOT/tests/fm-fix-stage.test.sh"
+run_consumer dispatch-decision "typed dispatch decision record and validator" "$DISPATCH_DECISION_TIMEOUT" 22 \
+  "$STOCK_BASH" "$ROOT/tests/fm-dispatch-resolve.test.sh"
+run_consumer dispatch-launch "spawn invokes the local launch verdict" "$DISPATCH_LAUNCH_TIMEOUT" 1 \
+  env FM_ROUTING_LAUNCH_ONLY=1 "$STOCK_BASH" "$ROOT/tests/fm-spawn-dispatch-profile.test.sh"
 # Intake calls the existing home-addressed backlog and captain-hold shells.
 run_consumer request-intake "multi-action request backlog and hold entrypoints" "$REQUEST_INTAKE_TIMEOUT" 6 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-request-intake.test.sh"
