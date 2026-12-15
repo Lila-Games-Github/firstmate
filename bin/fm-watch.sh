@@ -124,7 +124,7 @@
 #                          once per distinct error until a successful sweep
 #   check: pr-comment-relay: PR comments not relayed, retrying every sweep: <tasks>
 #                          the detached PR comment relay (FM_PR_COMMENT_RELAY_SECS,
-#                          10..3600, default 60) could not read or deliver;
+#                          10..3600, default 60, 0 off) could not read or deliver;
 #                          queued once per failure episode by
 #                          bin/fm-pr-comment-relay.py, which owns the contract
 #   heartbeat              fleet-scan backstop found an unsurfaced captain-relevant
@@ -295,10 +295,12 @@ case "$FARM_OPEN_MAX_AGE" in ''|*[!0-9]*) FARM_OPEN_MAX_AGE=300 ;; esac
 FARM_RESULTS_SECS=${FM_FARM_RESULTS_SECS:-30}
 case "$FARM_RESULTS_SECS" in ''|*[!0-9]*) FARM_RESULTS_SECS=30 ;; esac
 { [ "$FARM_RESULTS_SECS" -ge 5 ] && [ "$FARM_RESULTS_SECS" -le 600 ]; } || FARM_RESULTS_SECS=30
-# Cadence of the detached PR comment relay (bin/fm-pr-comment-relay.py).
+# Cadence of the detached PR comment relay (bin/fm-pr-comment-relay.py);
+# 0 turns the relay off for this watcher.
 PR_COMMENT_RELAY_SECS=${FM_PR_COMMENT_RELAY_SECS:-60}
 case "$PR_COMMENT_RELAY_SECS" in ''|*[!0-9]*) PR_COMMENT_RELAY_SECS=60 ;; esac
-{ [ "$PR_COMMENT_RELAY_SECS" -ge 10 ] && [ "$PR_COMMENT_RELAY_SECS" -le 3600 ]; } || PR_COMMENT_RELAY_SECS=60
+[ "$PR_COMMENT_RELAY_SECS" -eq 0 ] \
+  || { [ "$PR_COMMENT_RELAY_SECS" -ge 10 ] && [ "$PR_COMMENT_RELAY_SECS" -le 3600 ]; } || PR_COMMENT_RELAY_SECS=60
 # A busy pane is unconditional proof of liveness with no built-in duration bound,
 # so a hung foreground call can remain hidden even while its rendered busy
 # footer changes every poll. BUSY_TURN_MAX_SECS bounds how long any busy pane
@@ -2373,7 +2375,8 @@ while :; do
   # Answer Playbot lane helper requests well inside the requester's wait.
   lane_requests_serve_detached
 
-  if [ "$(age_of "$STATE/.last-pr-comment-relay")" -ge "$PR_COMMENT_RELAY_SECS" ]; then
+  if [ "$PR_COMMENT_RELAY_SECS" -gt 0 ] \
+    && [ "$(age_of "$STATE/.last-pr-comment-relay")" -ge "$PR_COMMENT_RELAY_SECS" ]; then
     pr_comment_relay_detached
     touch "$STATE/.last-pr-comment-relay"
   fi

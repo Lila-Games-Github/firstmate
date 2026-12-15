@@ -94,7 +94,7 @@ run_relay() { # <case-dir> <args...> [env via RELAY_ENV array]
   env PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
     FM_DATA_OVERRIDE="$dir/home/data" FAKE_FORGE="$dir/forge" FAKE_GH_LOG="$dir/gh.log" \
     FM_PLAYBOT_LANES_TOOL="$FAKE_TOOL" FAKE_LANES_LOG="$dir/lanes.log" FM_SEND_SETTLE=0 \
-    "${RELAY_ENV[@]}" python3 "$RELAY" "$@" >"$dir/out" 2>"$dir/err"
+    ${RELAY_ENV[@]+"${RELAY_ENV[@]}"} python3 "$RELAY" "$@" >"$dir/out" 2>"$dir/err"
 }
 RELAY_ENV=()
 
@@ -327,7 +327,7 @@ watch_until() { # <case-dir> <ticks> <condition-command...>; runs the real watch
   env PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
     FM_DATA_OVERRIDE="$dir/home/data" FAKE_FORGE="$dir/forge" FAKE_GH_LOG="$dir/gh.log" \
     FM_SEND_SETTLE=0 FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
-    "${RELAY_ENV[@]}" "$ROOT/bin/fm-watch.sh" >"$dir/watch.out" 2>"$dir/watch.err" &
+    ${RELAY_ENV[@]+"${RELAY_ENV[@]}"} "$ROOT/bin/fm-watch.sh" >"$dir/watch.out" 2>"$dir/watch.err" &
   pid=$!
   while [ "$i" -lt "$ticks" ]; do
     # A watcher that ends its cycle on an unrelated wake leaves the detached
