@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Drive acceptance evidence through the journal's public commands in an isolated home.
 set -eu
+# shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 TMP_ROOT=$(fm_test_tmproot fm-fix-stage-acceptance)
 STAGE="$ROOT/bin/fm-fix-stage.py"
