@@ -9484,7 +9484,7 @@ squash_workspace() {
 read -r squash_head_commit _ < <(squash_workspace ws-squash-head 2)
 read -r squash_later_commit squash_later_first < <(squash_workspace ws-squash-later 2)
 read -r squash_open_commit _ < <(squash_workspace ws-squash-open 1)
-read -r squash_none_commit _ < <(squash_workspace ws-squash-none 1)
+squash_workspace ws-squash-none 1 >/dev/null
 read -r squash_base_commit _ < <(squash_workspace ws-squash-other-base 1)
 read -r squash_repo_commit _ < <(squash_workspace ws-squash-other-repo 1)
 read -r squash_fail_commit _ < <(squash_workspace ws-squash-lookup-fails 1)
