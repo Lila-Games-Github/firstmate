@@ -328,6 +328,15 @@ pr_for_task() { # <meta> [preferred-line]
   clean_field "$value"
 }
 
+# The journal's ready-state is metadata-only. A failed read refuses the ready
+# claim, while unenrolled and legacy fixes keep their existing reporting path.
+acceptance_pending() { # <id>
+  local id=$1 result
+  [ -e "$STATE/$id.stage" ] || [ -L "$STATE/$id.stage" ] || return 1
+  result=$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.py" ready-state "$id" 2>/dev/null) || return 0
+  [ "$result" != ready ] && [ "$result" != legacy ]
+}
+
 home_secondmate_id() {
   fm_parent_channel_home_id "$FM_HOME"
 }
@@ -439,6 +448,9 @@ report_child_ledger_locked() { # <id> <meta>
   yolo=$(clean_field "$(meta_field "$meta" yolo)")
   data="${FM_DATA_OVERRIDE:-$FM_HOME/data}"
   line="$state [key=$outcome_key]: child $id $state: $note"
+  if [ "$state" = "done" ] && [ -n "$pr" ] && acceptance_pending "$id"; then
+    line="working [key=$outcome_key]: child $id PR opened for review; acceptance evidence pending"
+  fi
   [ -z "$pr" ] || line="$line pr=$pr"
   [ -z "$mode" ] || line="$line mode=$mode"
   [ -z "$yolo" ] || line="$line yolo=$yolo"
@@ -528,6 +540,9 @@ reconcile_direct_child_locked() { # <id> <meta> <secondmate-id-or-empty> <timeou
   ensure_record "$fingerprint" "$id" "$incarnation" "$state" "$outcome_key" direct "upstream" "$pr" "$(sha256_text "$last")" || return 1
   [ -n "$RECORD_PENDING" ] || return 0
   if [ -n "$self" ]; then
+    if [ "$state" = "done" ] && [ -n "$pr" ] && acceptance_pending "$id"; then
+      state=working
+    fi
     if report_to_parent "$id" "$state" "$outcome_key" "$fingerprint" "$pr"; then
       mark_reported "$RECORD_PENDING" || return 1
     else
@@ -538,6 +553,9 @@ reconcile_direct_child_locked() { # <id> <meta> <secondmate-id-or-empty> <timeou
   fi
   record_phase_set "$RECORD_PENDING" presentation || return 1
   payload="inactive terminal outcome awaiting captain presentation: child=$id state=$state"
+  if [ "$state" = "done" ] && [ -n "$pr" ] && acceptance_pending "$id"; then
+    payload="PR opened for review; acceptance evidence pending: child=$id"
+  fi
   [ -z "$pr" ] || payload="$payload pr=$pr"
   queue_presentation "$RECORD_PENDING" "$fingerprint" "$payload" || true
 }

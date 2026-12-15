@@ -195,6 +195,30 @@ test_local_secondmate_delivers_terminal_ledger_line() {
   pass "secondmate delivers a child's terminal ledger line once, on the next poll, from the ledger alone"
 }
 
+test_acceptance_pending_never_reports_parent_ready() {
+  local head
+  make_world acceptance-pending; bind_secondmate local
+  write_child "$MATE" child 'done: PR https://github.com/test/project/pull/7 checks green'
+  mkdir -p "$MATE/projects/child"
+  git -C "$MATE/projects/child" init -q
+  git -C "$MATE/projects/child" checkout -qb fix
+  printf 'source\n' > "$MATE/projects/child/source"
+  git -C "$MATE/projects/child" add source
+  git -C "$MATE/projects/child" commit -qm initial
+  head=$(git -C "$MATE/projects/child" rev-parse HEAD)
+  sed -i 's|^pr=.*|pr=https://github.com/test/project/pull/7|' "$MATE/state/child.meta"
+  printf '%s\n' '{"ticket":"T-10","source":"ticket:T-10","requirements":[{"id":"capture","kind":"artifact","role":"after"}]}' > "$MATE/requirements.json"
+  FM_HOME="$MATE" FM_STATE_OVERRIDE="$MATE/state" "$ROOT/bin/fm-fix-stage.py" start child --repo test/project --requirements-file "$MATE/requirements.json" --early-pr || fail 'acceptance fixture enrollment failed'
+  printf '{"head":"%s","test":"focused checks","result":"pass"}\n' "$head" > "$MATE/focused.json"
+  FM_HOME="$MATE" FM_STATE_OVERRIDE="$MATE/state" "$ROOT/bin/fm-fix-stage.py" focused-checks child --receipt "$MATE/focused.json" || fail 'focused checks fixture failed'
+  FM_HOME="$MATE" FM_STATE_OVERRIDE="$MATE/state" "$ROOT/bin/fm-fix-stage.py" record-pr child https://github.com/test/project/pull/7 "$head" || fail 'acceptance fixture PR registration failed'
+  FM_FAKE_CREW_STATE='unknown' run_reconcile "$MATE"
+  grep -Fq 'working [key=child-outcome-child-done-' "$MAIN/state/mate.status" || fail 'pending acceptance was reported ready to parent'
+  grep -Fq 'acceptance evidence pending' "$MAIN/state/mate.status" || fail 'pending acceptance reason absent'
+  ! grep -Fq 'child child done:' "$MAIN/state/mate.status" || fail 'pending acceptance bypassed parent gate'
+  pass 'parent terminal delivery reports PR open while acceptance remains pending'
+}
+
 # A terminal record written as a multi-line block belongs to the ledger path
 # whether the block lands before or during the state read: it is delivered once,
 # under the ledger's own outcome key, and the inactive fallback stays out of it.
@@ -915,6 +939,7 @@ test_secondmate_blocked_ledger_retries() {
 test_main_direct_terminal_presentation_receipt
 test_secondmate_blocked_ledger_retries
 test_local_secondmate_delivers_terminal_ledger_line
+test_acceptance_pending_never_reports_parent_ready
 test_secondmate_multiline_terminal_outcome_is_delivered_once
 test_secondmate_unterminated_prose_reports_run_outcome
 test_busy_child_does_not_starve_later_ledger_outcomes
