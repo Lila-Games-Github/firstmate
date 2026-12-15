@@ -656,6 +656,46 @@ expect_code 0 "$code" "Playbot profile resolves"
 assert_contains "$out" '  profile: surface=playbot model=gpt-6.2-sol effort=medium' "Playbot route is explicit"
 assert_contains "$out" '  fallback: codex/gpt-5.6-sol/high' "next profile is exposed"
 assert_not_contains "$out" '  profile: --harness' "Playbot never becomes spawn flags"
+cp "$RULES" "$TMP_ROOT/legacy-playbot-rules.json"
+jq '.rules[0].use |= reverse | .rules[0].select = "ordered"' "$TMP_ROOT/legacy-playbot-rules.json" > "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+assert_contains "$out" '  profile: --harness '\''codex'\''' "ordered takes Codex before Playbot"
+jq '.rules[0].use |= reverse' "$RULES" > "$TMP_ROOT/playbot-first.json"
+cp "$TMP_ROOT/playbot-first.json" "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+assert_contains "$out" '  profile: surface=playbot' "ordered takes Playbot when listed first"
+cp "$TMP_ROOT/legacy-playbot-rules.json" "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
+assert_contains "$out" '  advisory: rule has no explicit select policy' "undeclared rule has migration advisory"
+assert_contains "$out" '  profile: surface=playbot' "undeclared rule retains Playbot precedence"
+
+write_quota "$QUOTA" 0.7597 0.9
+cat > "$RULES" <<'JSON'
+{"rules":[{"when":"A simple bug fix with a stated root cause.","select":"ranked","use":[{"harness":"codex","model":"gpt-5.6-sol","prepaid_preference":true},{"harness":"claude","model":"sonnet"}]}]}
+JSON
+jq '.providers |= map(if .provider == "codex" then . + {credits:{unit:"usd",remaining:12}} else . end)' "$QUOTA" > "$TMP_ROOT/prepaid-quota.json"
+cp "$TMP_ROOT/prepaid-quota.json" "$QUOTA"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_contains "$out" '  profile: --harness '\''codex'\''' "measured positive prepaid balance wins ranked selection"
+jq '.providers |= map(if .provider == "codex" then .credits.remaining = 0 else . end)' "$QUOTA" > "$TMP_ROOT/exhausted-quota.json"
+cp "$TMP_ROOT/exhausted-quota.json" "$QUOTA"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_contains "$out" '  profile: --harness '\''claude'\''' "confirmed zero prepaid balance falls back"
+assert_contains "$out" 'prepaid credits exhausted: quota-axi provider codex credits.remaining=0 USD' "exhaustion names authoritative source"
+jq 'del(.rules[0].select)' "$RULES" > "$TMP_ROOT/undeclared-prepaid.json"
+cp "$TMP_ROOT/undeclared-prepaid.json" "$RULES"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_not_contains "$out" 'prepaid credits exhausted' "undeclared policy ignores prepaid preference"
+cp "$TMP_ROOT/undeclared-prepaid.json" "$RULES"
+jq '.rules[0].select = "ranked"' "$RULES" > "$TMP_ROOT/ranked-prepaid.json"
+cp "$TMP_ROOT/ranked-prepaid.json" "$RULES"
+jq '.providers |= map(if .provider == "codex" then del(.credits) | .state.status = "rate_limited" else . end)' "$QUOTA" > "$TMP_ROOT/throttled-quota.json"
+cp "$TMP_ROOT/throttled-quota.json" "$QUOTA"
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+assert_not_contains "$out" 'prepaid credits exhausted' "temporary throttling does not prove exhausted credits"
+assert_contains "$out" '  status: clear' "unknown credit evidence still permits ranking"
+write_quota "$QUOTA" 0.7597
+cp "$BASE_RULES" "$RULES"
 printf '%s\n' '{"rules":[{"when":"A simple bug fix with a stated root cause.","use":[{"surface":"playbot","model":"not-listed","effort":"medium"},{"harness":"codex"}]}]}' > "$RULES"
 TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --project pager
 expect_code 2 "$code" "unknown Playbot model exits 2"
