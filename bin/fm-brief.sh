@@ -791,6 +791,16 @@ Before ending a turn that may hand off, update the runbook and make sure your ha
 EOF
 RUNBOOK_SECTION=${RUNBOOK_SECTION%$'\n'}
 
+# One owner for the browser-bridge exception used by ship and scout briefs.
+IFS= read -r -d '' BROWSER_RECOVERY_BLOCK <<'EOF' || true
+   Browser recovery: after two failed browser-bridge probes, immediately try one isolated local CDP or Playwright capture of the real target.
+   Record the target URL or tab, viewport width and height, screenshot pixel dimensions, and browser profile and authentication state used by that capture.
+   Keep the capture isolated from other browser sessions and preserve the requested viewport and image size; do not invent target or profile state.
+   If the capture succeeds, continue the task with its evidence. If it fails, record the concrete error and continue independent work; escalate to firstmate only any required target, viewport, or profile state that is missing.
+   Never park on a browser failure or declare a passive external wait for browser recovery.
+EOF
+BROWSER_RECOVERY_BLOCK=${BROWSER_RECOVERY_BLOCK%$'\n'}
+
 if [ "$KIND" = scout ]; then
 if "$SCRIPT_DIR/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
   LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, you may host the Lavish review loop yourself (poll, revise, re-serve, staying alive) instead of handing it back to firstmate.'
@@ -817,7 +827,8 @@ The report is the only thing that survives, so anything worth keeping must be in
 # Rules
 1. Never push to any remote and never open a PR.
 2. Stay inside this worktree; the only files you may write outside it are the report, the status file below, the phase-handoff note at \`$DATA/$ID/phase-handoff.md\`, and a private learning candidate created through the conditional lifecycle above.
-3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations, with the local capture exception below.
+$BROWSER_RECOVERY_BLOCK
 4. Report status by appending one line:
    \`echo "{state}: {one short line}" >> $STATUS_FILE\`
    States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.
@@ -834,7 +845,7 @@ $(phase_protocol scout)
    treating it as a possible wedge. When you know when the wait clears, say so in the line with
    \`until <YYYY-MM-DDTHH:MMZ>\` (UTC) and firstmate rechecks at that time instead.
    Use \`blocked:\` when you are stuck and need help.
-5. If you hit the same obstacle twice, append \`blocked: {why}\` and stop; firstmate will help.
+5. If you hit the same obstacle twice, apply rule 3's browser recovery first for a browser-bridge failure; otherwise append \`blocked: {why}\` and stop; firstmate will help.
 6. If a decision belongs to a human (product choices, destructive actions),
    append \`needs-decision: {summary of options}\` and stop. Firstmate will reply with the decision.
    A decision or blocker you opened stays open until a \`resolved\` line carrying its exact key lands; a later \`done:\` or \`working:\` line never closes it, even when the answer is what started that work.
@@ -1190,7 +1201,8 @@ $SETUP1$SETUP2
 # Rules
 $RULE1
 $RULE2
-3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations, with the local capture exception below.
+$BROWSER_RECOVERY_BLOCK
 4. Report status by appending one line:
    \`echo "{state}: {one short line}" >> $STATUS_FILE\`
    States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.
@@ -1208,7 +1220,7 @@ $(phase_protocol ship)
    known external wait you expect to clear on its own ($CREWMATE_PAUSE_WAIT_EXAMPLES):
    firstmate then leaves your idle pane alone and rechecks it on a long
    cadence instead of treating it as a possible wedge. Use \`blocked:\` when you are stuck and need help.
-5. If you hit the same obstacle twice, append \`blocked: {why}\` and stop; firstmate will help.
+5. If you hit the same obstacle twice, apply rule 3's browser recovery first for a browser-bridge failure; otherwise append \`blocked: {why}\` and stop; firstmate will help.
 6. If a decision belongs above the implementation worker (product choices, destructive actions),
    append \`needs-decision: {summary of options}\` and stop. Firstmate will reply with the decision.
 $ASK_USER_BLOCK
