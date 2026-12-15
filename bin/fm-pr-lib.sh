@@ -1542,7 +1542,8 @@ fm_pr_poll_merge_notified_remove() {  # <state> <id>
 }
 
 # Every GitHub check that is not green in the given live pull-request JSON, one
-# name per line. An entry is green when it is a status context whose state is
+# name per line. Pass --json for an array of names and current-failure flags.
+# An entry is green when it is a status context whose state is
 # SUCCESS, or a check run that completed with SUCCESS, NEUTRAL, or SKIPPED (so
 # a pending check is not green either). Exits nonzero when the rollup cannot be
 # read, so a malformed answer is a failed read and never an empty red set.
@@ -1567,8 +1568,9 @@ fm_pr_poll_merge_notified_remove() {  # <state> <id>
 # grouped alone and can neither supersede nor be superseded, because unrelated
 # unnamed checks must not be treated as one.
 github_checks_not_green() {
-  local json=$1
-  printf '%s' "$json" | jq -r '
+  local json=$1 output=${2:-names}
+  [ "$output" = names ] || [ "$output" = --json ] || return 1
+  printf '%s' "$json" | jq -cr --arg output "$output" '
     def settled_at:
       if type == "string" and test("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$")
       then . else null end;
@@ -1583,18 +1585,19 @@ github_checks_not_green() {
               name: (.name // ""),
               completed: (.status == "COMPLETED"),
               ok: (.status == "COMPLETED" and (.conclusion == "SUCCESS" or .conclusion == "NEUTRAL" or .conclusion == "SKIPPED")),
+              failing: (.status == "COMPLETED" and (.conclusion | IN("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"))),
               at: (.startedAt | settled_at)
             }
             | . + {group: (if .name == "" then ["", $i] else [.name, -1] end)}
           else
-            {kind: "status_context", name: (.context // ""), ok: (.state == "SUCCESS")}
+            {kind: "status_context", name: (.context // ""), ok: (.state == "SUCCESS"), failing: (.state | IN("FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED"))}
           end
       ]
     | . as $entries
-    | (
+    | [
         ($entries[]
           | select(.kind == "status_context" and (.ok | not))
-          | .name
+          | {name, failing}
         ),
         ($entries
           | [.[] | select(.kind == "check_run")]
@@ -1604,17 +1607,14 @@ github_checks_not_green() {
               reds: [.[] | select(.ok | not)],
               newest_green: ([.[] | select(.ok) | .at | select(. != null)] | max)
             }
-          | select(
-              (.reds | length) > 0
-              and (
-                .newest_green == null
-                or any(.reds[]; (.completed | not) or .at == null)
-                or ([.reds[] | .at] | max) >= .newest_green
-              )
-            )
-          | .name
+          | . as $group
+          | [.reds[] | select($group.newest_green == null or (.completed | not) or .at == null or .at >= $group.newest_green)] as $current_reds
+          | select(($current_reds | length) > 0)
+          | ([$current_reds[] | select(.completed | not) | .at | select(. != null)] | max) as $newest_pending
+          | {name, failing: any($current_reds[]; .failing and ($newest_pending == null or .at == null or .at >= $newest_pending))}
         )
-      )
-    | if . == "" then "(unnamed check)" else . end
+      ]
+    | map(.name = (if .name == "" then "(unnamed check)" else .name end))
+    | if $output == "--json" then . else .[].name end
   ' 2>/dev/null || return 1
 }

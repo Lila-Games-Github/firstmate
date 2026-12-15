@@ -154,9 +154,9 @@ run_consumer wake-outcomes "wake outcome acknowledgement and custom checks" "$WA
   "$STOCK_BASH" "$ROOT/tests/fm-wake-outcomes.test.sh"
 run_consumer fleet "fleet snapshot and view" "$FLEET_TIMEOUT" 18 \
   "$STOCK_BASH" "$ROOT/tests/fm-fleet-snapshot-view.test.sh"
-# Keep the oversized parsed-backlog route separate from the 59-case suite.
+# Keep the oversized parsed-backlog route separate from the 60-case suite.
 # Its own bound preserves a verdict when that CPU-heavy route stalls on Bash 3.2.
-run_consumer bearings "Bearings snapshot" "$BEARINGS_TIMEOUT" 59 \
+run_consumer bearings "Bearings snapshot" "$BEARINGS_TIMEOUT" 60 \
   env FM_BEARINGS_TEST_SKIP_OVERSIZED=1 \
   "$STOCK_BASH" "$ROOT/tests/fm-bearings-snapshot.test.sh"
 run_consumer oversized "Bearings oversized parsed-backlog route" "$BEARINGS_OVERSIZED_TIMEOUT" 1 \
