@@ -182,6 +182,8 @@ jq -e 'select(.task_id == "rerun-task") |
 pass "Missing relaunch usage prevents a complete cost estimate"
 
 out=$(python3 "$TOOL" summary --data "$LAB/data" --from 2026-01-01 --to 2027-01-01)
+assert_contains "$out" "# routing_coverage source_rows=$(wc -l < "$LAB/data/routing-ledger.jsonl") selected_rows=" "summary omitted its source and observed coverage counts"
+assert_contains "$out" 'clear_adhered=0 authorized_overrides=0 recorded_fallbacks=0 unexplained_mismatches=0' "legacy rows were misclassified as routed outcomes"
 printf '%s\n' "$out" | grep -F $'rule_1\t9\t1.000\t1.5\t1\t6/9\t0.00662\tnull' >/dev/null \
   || fail "summary treated missing usage as zero cost: $out"
 pass "Summary groups by rule and preserves incomplete cost"

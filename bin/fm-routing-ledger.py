@@ -517,6 +517,7 @@ def record(args):
         "project": meta.get("project"),
         "kind": meta.get("kind"), "delivery_mode": meta.get("mode"),
         "routing": {"rule": meta.get("routing_rule") or "unrecorded", "override_reason": meta.get("routing_reason"),
+                    "override_category": meta.get("routing_category"), "decision_outcome": meta.get("routing_outcome"),
                     "provider": meta.get("routing_provider"), "harness": meta.get("routing_harness", meta.get("harness")),
                     "model": meta.get("routing_model", meta.get("model")), "effort": meta.get("routing_effort", meta.get("effort")),
                     "quota_snapshot": json.loads(meta["routing_quota"]) if meta.get("routing_quota") else None,
@@ -592,6 +593,7 @@ def summary(args):
     ledger = Path(args.data) / "routing-ledger.jsonl"
     candidates, _ = learning_candidates(args.state) if args.state else ({}, None)
     rows = [json.loads(line) for line in ledger.read_text().splitlines()] if ledger.is_file() else []
+    source_rows = len(rows)
     if args.include_playbot:
         if not args.state:
             raise ValueError("--include-playbot requires --state for lane identity exclusion")
@@ -618,6 +620,12 @@ def summary(args):
     for row in rows:
         if args.from_date <= row["ended_at"][:10] <= args.to_date:
             groups.setdefault(row["routing"]["rule"], []).append(row)
+    selected = [row for group in groups.values() for row in group]
+    outcomes = [row.get("routing", {}).get("decision_outcome") for row in selected]
+    print("# routing_coverage source_rows=%d selected_rows=%d recorded=%d clear_adhered=%d authorized_overrides=%d recorded_fallbacks=%d unexplained_mismatches=%d" % (
+        source_rows, len(selected), sum(value is not None for value in outcomes),
+        outcomes.count("clear-adhered"), outcomes.count("owner-override"),
+        outcomes.count("recorded-fallback"), sum(value not in (None, "clear-adhered", "owner-override", "recorded-fallback") for value in outcomes)))
     print("rule\ttasks\tlanded_share\tmedian_rounds\trejected_or_corrected\tcost_coverage\tmedian_cost_usd\tcost_per_landing_usd")
     for rule, rows in sorted(groups.items()):
         landed = sum(x["outcome"]["landed"] is True for x in rows)

@@ -574,7 +574,7 @@ Every claude launch's inline `--settings` JSON also carries `"attribution":{"com
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
 The shell scripts do not match those rules; firstmate chooses the best matching rule with judgment and resolves its profile object or array under the operating contract in `AGENTS.md` section 4 and `quota-array-dispatch`.
 Harness profiles pass concrete `--harness`, `--model`, and `--effort` flags to `fm-spawn.sh`; Playbot profiles dispatch through `bin/fm-playbot-lanes.mjs` and never pass to `fm-spawn.sh`.
-When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command).
+When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command), and both spawn and Playbot lane dispatch require a current `routing-decision.json` for each task.
 Batch spawns satisfy the same requirement with a shared `--harness`.
 Secondmate spawns are exempt and still resolve through `config/secondmate-harness` and its optional model and effort tokens.
 This section is the single owner of the canonical schema and its per-field semantics.
@@ -765,7 +765,10 @@ bin/fm-dispatch-resolve.sh data/<id>/brief.md --project <name>        # TOON blo
 Firstmate invokes the resolve path directly after writing the brief, without a preflight; the absent-key off line is handled exactly like every other non-clear outcome.
 On the opted-in path with at least one rule, a brief at `data/<task>/brief.md` produces `data/<task>/routing-decision.json`; its schema and local validation command are owned by `bin/fm-routing-decision.py`.
 The record binds home and task identity, brief and config SHA-256 digests, status, matched rule id, selection reason, requested and observed profiles, capability evidence, and time, without retaining the brief or external response.
-The observed profile remains null until a launcher integration supplies one; `bin/fm-routing-decision.py validate` is a read-only, launcher-independent check of a proposed launch against that record and its current local inputs.
+The observed profile remains null until a launcher integration supplies one; `bin/fm-routing-decision.py launch` is the local prelaunch verdict both entrypoints use against that record and its current local inputs.
+Clear decisions require the selected profile, while a recorded off, ambiguous, escalate, or error outcome returns to the existing intake with its reason recorded.
+A clear mismatch requires `owner` override category and a free-text reason; a rule requiring captain approval also requires a separate approval reason, and capability constraints still apply.
+Relaunches retain their original routing metadata, batch spawns validate each task separately, and existing Playbot chats validate their persisted model and effort before a new task is sent.
 When on and at least one rule exists, the tool sends the project name and the whole brief as state and asks one Choice question whose options are every rule's `when` plus the fixed neutral option for no matching rule; the model never sees quota, catalogs, `why`, `use`, or approvals.
 An absent rules file, a default-only file, or `rules: []` returns the non-clear reason `no rules to match` without a model or quota request, leaving firstmate's existing routing in control; an existing but unreadable or malformed rules file, including a broken symlink, remains an actionable exit 2 configuration error.
 Everything after the answer runs in code: the confidence floor, the matched rule's `approval` and `floor`, each candidate's `provider` and `floor`, every applicable account-wide and model/product row from one `quota-axi --json` snapshot, Playbot-first eligibility, and the numeric `spendPriority` argmax for harness candidates using each candidate's limiting row.
