@@ -1614,6 +1614,10 @@ A CLEAN review may use empty findings and evidence arrays.
 Additional fields are accepted and retained with the complete review record in the ledger; publication receipts remain separate so later reviews can identify the exact prior basis.
 A tracked head becomes finished-not-posted only after the task status has a final `done:` event and its per-PR post artifact, optional inline comments, and structured review record validate.
 A legacy row lacking any required identity or findings field never qualifies a head for equivalence to a completed review.
+`bin/fm-review-plan.py` makes the pre-review decision against this same ledger before a reviewer starts, using a local repository with the exact PR head and base objects and a conflict-provenance input.
+Its JSON decision names the previous reviewed head, current head and base, scope, reason, changed paths, consumers, and outstanding findings; `--brief` writes that decision for the reviewer.
+A refresh and a mechanically proven equivalent change inherit the prior verdict with an explicit `inheritedFrom` label; evidence receipts record arrival without accepting an outstanding requirement.
+Unknown conflict provenance, a reproduced conflict, uncertain history, or an uncertain impact requires reviewer judgement.
 A failed or held task is not publishable, and a new PR head is a new record.
 Posting is a separate explicit firstmate decision and requires the same completion evidence.
 The private ledger in `data/review-post/ledger.json` holds independent GitHub review and Playbot notice receipts keyed by repository, PR number, and full reviewed head.

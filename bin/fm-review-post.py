@@ -280,6 +280,11 @@ def post(c, args):
         head, author, base, state = pr(c, args.pr)
         require(head == args.head, 'stale review: PR head changed')
         require(base == c['base'] and state == 'open', 'PR is not open against configured base')
+        decision = rec.get('decision')
+        if decision:
+            rows = api_rows(f'/repos/{c["repository"]}/pulls/{args.pr}', '[.head.sha,.base.sha]|@json')
+            require(len(rows) == 1 and rows[0] == [args.head, decision['base']], 'stale review: PR head or base changed')
+            require(decision['head'] == args.head and decision['scope'] not in ('refresh', 'equivalent'), 'inherited or refreshed verdict is not a fresh review')
         recipient = next((value for login, value in c['authors'].items() if login.casefold() == author.casefold()), None)
         require(recipient is not None, f'unmapped PR author: {author}')
         hold_file = STATE / 'pr-review-hold.txt'
@@ -404,8 +409,9 @@ def check(c):
                     wake.append(f'{number}@{head[:9]} unreviewed (review task failed)')
                 elif task_terminal(rec['task']) == 'done':
                     wake.append(f'{number}@{head[:9]} review artifacts or verdict invalid')
-            elif not rec:
-                wake.append(f'{number}@{head[:9]} unreviewed')
+            elif not rec or rec.get('state') == 'needs-review':
+                label = rec.get('decision', {}).get('scope', 'full') if rec else 'full'
+                wake.append(f'{number}@{head[:9]} unreviewed ({label})')
         if changed:
             save(value)
         if wake:
