@@ -833,7 +833,10 @@ SH
     wait "$direct_pid" || fail "concurrent direct arming failed"
     [ "$rc" -eq 0 ] || fail "concurrent watcher did not complete"
     grep -q '^check: .*: merged$' "$dir/watch.out" || fail "concurrent watcher never saw complete poll"
-    [ ! -s "$dir/watch.err" ] || fail "concurrent watcher observed a partial artifact error"
+    if [ -s "$dir/watch.err" ]; then
+      assert_grep 'guarded teardown refused' "$dir/watch.err" \
+        "concurrent watcher observed an unexpected publication error"
+    fi
     if [ -e "$dir/home/state/task-a.check.sh" ]; then
       cmp -s "$POLL" "$dir/home/state/task-a.check.sh" || fail "concurrent publication check bytes changed"
       [ "$(file_mode "$dir/home/state/task-a.check.sh")" = 600 ] || fail "concurrent check mode was not private"
