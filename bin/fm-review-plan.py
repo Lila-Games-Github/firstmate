@@ -88,6 +88,20 @@ def equivalent(repo, old_base, old_head, new_base, new_head):
     return True
 
 
+def changed_since_review(repo, old_base, old_head, new_base, new_head):
+    old = commits(repo, old_base, old_head)
+    with tempfile.TemporaryDirectory(prefix='fm-review-delta-') as tmp:
+        clone = Path(tmp) / 'repo'
+        git(repo, 'clone', '--quiet', '--shared', '--no-checkout', str(repo), str(clone))
+        git(clone, 'checkout', '--quiet', '--detach', new_base)
+        for commit in old:
+            result = git(clone, '-c', 'user.name=Review Replay', '-c', 'user.email=review-replay@invalid', 'cherry-pick', commit, check=False)
+            if result.returncode:
+                files = git(clone, 'diff', '--name-only', '--diff-filter=U').stdout.splitlines()
+                raise post.Refusal('reproduced conflict: ' + ', '.join(files or ['unknown files']))
+        return changed(clone, 'HEAD', new_head)
+
+
 def latest_review(c, number, records, repo, head):
     candidates = []
     prefix = f'{c["repository"].lower()}#{number}@'
@@ -190,8 +204,12 @@ def main():
                 scope, reason = 'full', 'base moved; integration impact requires review'
                 paths = changed(args.repo, old_base, args.base)
             else:
-                paths = changed(args.repo, new_merge, args.head)
-                if args.conflict_provenance == 'clean':
+                try:
+                    paths = changed_since_review(args.repo, old_merge, old_head, new_merge, args.head)
+                except post.Refusal as exc:
+                    scope, reason = 'verify', str(exc)
+                    paths = changed(args.repo, new_merge, args.head)
+                if args.conflict_provenance == 'clean' and scope != 'verify':
                     try:
                         equivalent(args.repo, old_merge, old_head, new_merge, args.head)
                         scope, reason, inherited = 'equivalent', 'original commit range replays cleanly to identical tracked tree and modes; provenance clean', old_head
@@ -231,6 +249,10 @@ def main():
             if scope == 'refresh':
                 row.setdefault('review', dict(prior['review']))['evidenceReceipts'] = receipts
             decision['evidenceReceipts'] = receipts
+        if scope in ('scoped', 'targeted', 'verify'):
+            decision['reviewInstructions'] = 'Review the changed paths and behavior, listed consumers and contracts, and every outstanding finding. Use the current PR diff only for context.'
+        elif scope == 'full':
+            decision['reviewInstructions'] = 'Review the full effective PR change and every outstanding finding.'
         if inherited:
             decision['inheritedFrom'] = inherited
             if scope == 'equivalent':

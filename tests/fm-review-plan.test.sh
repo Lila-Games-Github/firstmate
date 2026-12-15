@@ -45,9 +45,9 @@ d=plan(head3,base2,'unknown'); assert d['scope']=='verify',d
 (repo/'c.md').write_text('New instructions\n'); git('add','.'); git('commit','-qm','docs'); head4=git('rev-parse','HEAD')
 d=plan(head4,base2); assert d['scope']=='full' and 'c.md' in d['paths'],d
 # Configuration and generated changes keep their targeted semantic review.
-git('checkout','-qb','configcase',base2); (repo/'settings.json').write_text('{"quality":2}\n'); git('add','.'); git('commit','-qm','configuration'); config_head=git('rev-parse','HEAD')
+git('checkout','-qb','configcase',head2); (repo/'settings.json').write_text('{"quality":2}\n'); git('add','.'); git('commit','-qm','configuration'); config_head=git('rev-parse','HEAD')
 d=plan(config_head,base2); assert d['scope']=='targeted' and 'settings.json' in d['paths'],d
-git('checkout','-qb','generatedcase',base2); (repo/'generated').mkdir(); (repo/'generated/out.txt').write_text('row=2\n'); git('add','.'); git('commit','-qm','generated data'); generated_head=git('rev-parse','HEAD')
+git('checkout','-qb','generatedcase',head2); (repo/'generated').mkdir(); (repo/'generated/out.txt').write_text('row=2\n'); git('add','.'); git('commit','-qm','generated data'); generated_head=git('rev-parse','HEAD')
 d=plan(generated_head,base2); assert d['scope']=='targeted' and 'generated/out.txt' in d['paths'],d
 # Content and mode changes defeat an otherwise identical replay.
 git('checkout','-qb','mode',base2); (repo/'a.py').write_text('VALUE = 2\n'); (repo/'a.py').chmod(0o755); git('add','.'); git('commit','-qm','mode changes'); mode_head=git('rev-parse','HEAD')
