@@ -1574,8 +1574,8 @@ test_bootstrap_rereads_after_partial_propagation() {
   log="$w/boot-prop-partial.tmux.log"
 
   out=$(run_bootstrap "$w" "$log")
-  assert_contains "$out" "SECONDMATE_SYNC: secondmate sm: skipped: inheritance failed" \
-    "partial bootstrap propagation did not remain diagnostic"
+  assert_not_contains "$out" "SECONDMATE_SYNC: secondmate sm: skipped: inheritance failed" \
+    "a malformed shared rule must not fail unrelated config propagation"
   [ "$(cat "$w/sm/config/crew-dispatch.json")" = '{"default":{"harness":"codex"}}' ] \
     || fail "partial bootstrap propagation did not retain the completed config write"
   instruction=$(reread_instruction_path "$w/sm") || fail "partial bootstrap reread instruction missing"
