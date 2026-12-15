@@ -9,7 +9,7 @@ cp "$ROOT/tests/fixtures/routing-corpus-rules.json" "$TMP/rules.json"
 cp "$ROOT/tests/fixtures/routing-corpus.json" "$TMP/corpus.json"
 
 "$TOOL" --config "$TMP/rules.json" --corpus "$TMP/corpus.json" > "$TMP/out"
-rg -q 'fixture result: source_cases=12 observed_cases=12 accurate=12 ambiguous=0 errors=0' "$TMP/out"
+grep -q 'fixture result: source_cases=12 observed_cases=12 accurate=12 ambiguous=0 errors=0' "$TMP/out"
 
 python3 - "$TMP/rules.json" <<'PY'
 import json,sys
@@ -19,7 +19,7 @@ PY
 if "$TOOL" --config "$TMP/rules.json" --corpus "$TMP/corpus.json" > "$TMP/out" 2> "$TMP/err"; then
   echo 'FAIL: changed rule wording passed' >&2; exit 1
 fi
-rg -q 'rule wording changed' "$TMP/err"
+grep -q 'rule wording changed' "$TMP/err"
 cp "$ROOT/tests/fixtures/routing-corpus-rules.json" "$TMP/rules.json"
 python3 - "$TMP/corpus.json" <<'PY'
 import json,sys
@@ -29,13 +29,13 @@ PY
 if "$TOOL" --config "$TMP/rules.json" --corpus "$TMP/corpus.json" > "$TMP/out" 2> "$TMP/err"; then
   echo 'FAIL: unknown rule passed' >&2; exit 1
 fi
-rg -q 'unknown expected rule id' "$TMP/err"
+grep -q 'unknown expected rule id' "$TMP/err"
 cp "$ROOT/tests/fixtures/routing-corpus.json" "$TMP/corpus.json"
 if env -u TYPESAFE_API_KEY "$TOOL" --config "$TMP/rules.json" --corpus "$TMP/corpus.json" --live > "$TMP/out" 2> "$TMP/err"; then
   echo 'FAIL: live mode ran without key' >&2; exit 1
 fi
-rg -q 'LIVE COST BEFORE REQUESTS: 12 briefs' "$TMP/out"
-rg -q 'live evaluation requires TYPESAFE_API_KEY' "$TMP/err"
+grep -q 'LIVE COST BEFORE REQUESTS: 12 briefs' "$TMP/out"
+grep -q 'live evaluation requires TYPESAFE_API_KEY' "$TMP/err"
 
 # A controlled live transport proves the opt-in path reports actual choices and ambiguity.
 mkdir "$TMP/bin"
@@ -58,9 +58,9 @@ printf '%s\n' '{"schemaVersion":5,"generatedAt":"2030-01-01T00:00:00Z","provider
 SHQ
 chmod +x "$TMP/bin/quota-axi"
 PATH="$TMP/bin:$PATH" TYPESAFE_API_KEY=controlled-test-key "$TOOL" --config "$TMP/rules.json" --corpus "$TMP/corpus.json" --live > "$TMP/out"
-rg -q 'live observation: source_cases=12 observed_cases=12 accurate=1 ambiguous=12 errors=0' "$TMP/out"
+grep -q 'live observation: source_cases=12 observed_cases=12 accurate=1 ambiguous=12 errors=0' "$TMP/out"
 PATH="$TMP/bin:$PATH" TYPESAFE_API_KEY=controlled-test-key "$TOOL" --config "$TMP/rules.json" --corpus "$TMP/corpus.json" --live --record-live "$TMP/recorded.json" > "$TMP/out"
-rg -q 'recorded live Choice answers:' "$TMP/out"
+grep -q 'recorded live Choice answers:' "$TMP/out"
 python3 - "$TMP/recorded.json" <<'PYREC'
 import json,sys
 cases=json.load(open(sys.argv[1]))['cases']
@@ -73,7 +73,7 @@ p=sys.argv[1]; d=json.load(open(p)); d['rules'][0]['when'] += ' Changed for live
 open(p,'w').write(json.dumps(d))
 PYRULE
 PATH="$TMP/bin:$PATH" TYPESAFE_API_KEY=controlled-test-key "$TOOL" --config "$TMP/rules.json" --corpus "$TMP/corpus.json" --live --record-live "$TMP/reworded.json" > "$TMP/out" 2> "$TMP/err"
-rg -q 'rule wording changed' "$TMP/err"
+grep -q 'rule wording changed' "$TMP/err"
 python3 - "$TMP/rules.json" "$TMP/reworded.json" <<'PYHASH'
 import hashlib,json,sys
 rules=json.load(open(sys.argv[1]))['rules']; corpus=json.load(open(sys.argv[2]))['cases']
