@@ -227,7 +227,7 @@ run_consumer remote-landing "remote branch import and workstation landing" "$MER
   "$STOCK_BASH" "$ROOT/tests/fm-remote-landing.test.sh"
 run_consumer remote-export "remote local-only brief launch and promotion" "$MERGE_TIMEOUT" 1 \
   env FM_TASK_DELIVERY_TEST_ONLY=remote-local "$STOCK_BASH" "$ROOT/tests/fm-task-delivery.test.sh"
-run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$MERGE_TIMEOUT" 1 \
+run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$MERGE_TIMEOUT" 4 \
   "$STOCK_BASH" "$ROOT/tests/fm-remote-child-check.test.sh"
 # Covers watcher scan/surface, PR and merge boundaries, and board projection.
 run_consumer fix-stage "per-fix stage boundaries and consumers" "$FIX_STAGE_TIMEOUT" 10 \

@@ -768,21 +768,7 @@ recorded_windows() {
 secondmate_oldest_queue_row() {  # <queue-path>
   local queue=$1
   [ -f "$queue" ] && [ ! -L "$queue" ] || return 0
-  awk -F '\t' '
-    function declared_external_pause(kind, payload) {
-      return kind == "stale" \
-        && payload ~ /^stale: .*\(paused [0-9]+s, awaiting external - declared (pause,|paused\))/
-    }
-    NF >= 5 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ \
-      && !declared_external_pause($3, $5) {
-      if (!found || $2 < seq) {
-        found = 1
-        seq = $2
-        row = $0
-      }
-    }
-    END { if (found) print row }
-  ' "$queue" 2>/dev/null || true
+  awk -f "$SCRIPT_DIR/fm-secondmate-queue-row.awk" "$queue" 2>/dev/null || true
 }
 
 # 0 iff <task> is demonstrably inside an active turn, through the watcher's own
