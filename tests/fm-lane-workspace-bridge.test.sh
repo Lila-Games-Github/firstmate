@@ -180,8 +180,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worker" > "$tmp/late-serve.out" &
 serve_pid=$!
-wait "$submit_pid" || fail "late submit reported failure"
-grep -q '^pending: lane request ' "$tmp/late-submit.out" || fail "late submit lacked pending lookup"
+if wait "$submit_pid"; then
+  fail "late submit claimed admission before its response"
+fi
+grep -q '^error: timed out waiting for lane test-service submit .*outcome unknown' "$tmp/late-submit.out" || fail "late submit lacked an explicit unknown-outcome timeout"
 late_id=$(basename "$(find "$late_box/requests" -maxdepth 1 -name '*.json' | head -1)" .json)
 wait "$serve_pid" || fail "late submit controller failed"
 (cd "$worker" && python3 .firstmate/late/fm-lane-workspace-bridge.py lookup "$late_id") > "$tmp/late-result.out"
@@ -233,11 +235,13 @@ cat > "$shape_code/fm-test-service.py" <<'PY'
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 if sys.argv[1:] == ["status", "--json"]:
     print('{"requests": []}')
 elif sys.argv[1] == "submit":
+    time.sleep(float(os.environ.get("FAKE_FARM_DELAY", "0")))
     with Path(os.environ["FAKE_FARM_LOG"]).open("a") as output:
         output.write(json.dumps(sys.argv[2:]) + "\n")
     print("offline-request")
@@ -292,6 +296,56 @@ assert all("--receipt" not in forwarded for forwarded in forwards[:3]), forwards
 assert all(forwarded[-2:] == ["--receipt", str(box / "receipts/suite.receipt")] for forwarded in forwards[3:]), forwards
 assert accepted + refused == len(cases) == 12
 print(f"offline submit shapes: source={len(cases)}, observed={accepted + refused}, accepted={accepted}, refused={refused}; suite_missing rejected")
+PY
+python3 - "$shape_code/fm-lane-workspace-bridge.py" "$shape_home" "$worker" "$shape_box" "$FAKE_FARM_LOG" <<'PY'
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+bridge, home, worker, box, log = sys.argv[1:]
+box, log = Path(box), Path(log)
+endpoint = box / "fm-lane-workspace-bridge.py"
+
+def request(args, wait, delay=None, answer=True):
+    env = dict(os.environ, FM_LANE_REQUEST_WAIT=str(wait))
+    if delay is not None:
+        env["FAKE_FARM_DELAY"] = str(delay)
+    prior = {path.name for path in (box / "requests").glob("*.json")}
+    process = subprocess.Popen([sys.executable, str(endpoint), "request", "test-service", *args],
+                               cwd=worker, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 3
+    new = []
+    while time.monotonic() < deadline:
+        new = [path for path in (box / "requests").glob("*.json") if path.name not in prior]
+        if new:
+            break
+        time.sleep(0.02)
+    assert len(new) == 1, new
+    if answer:
+        subprocess.run([sys.executable, bridge, "serve", home, "shape", worker],
+                       env=env, check=True, capture_output=True, text=True)
+    stdout, stderr = process.communicate(timeout=6)
+    return process.returncode, stdout, stderr, new[0]
+
+code, output, error, refused_file = request(["submit", "fixture-suite", "--suite"], 3)
+assert code == 1 and output == "lane request failed: test-service request needs one workspace receipt\n", (code, output, error)
+assert not refused_file.exists(), refused_file
+code, output, error, accepted_file = request(["submit", "fixture-suite", "--harness", "trace.sh"], 4, delay=1)
+assert code == 0 and output == "offline-request\n", (code, output, error)
+assert not accepted_file.exists(), accepted_file
+before = len(log.read_text().splitlines())
+code, output, error, timed_out_file = request(["submit", "fixture-suite", "--device-gate", "any"], 0.2, answer=False)
+assert code == 1 and "timed out" in output and "outcome unknown" in output and "pending:" not in output, (code, output, error)
+assert timed_out_file.exists(), timed_out_file
+assert timed_out_file.stem in output, output
+subprocess.run([sys.executable, bridge, "serve", home, "shape", worker], check=True, capture_output=True, text=True)
+looked_up = subprocess.run([sys.executable, str(endpoint), "lookup", timed_out_file.stem],
+                           cwd=worker, check=True, capture_output=True, text=True)
+assert looked_up.stdout == "offline-request\n" and not timed_out_file.exists(), looked_up
+assert len(log.read_text().splitlines()) == before + 1, "timeout recovery duplicated farm submit"
+print("request command: source=3, observed=3; prompt refusal surfaced, delayed farm ID returned, timeout failed and lookup recovered once")
 PY
 unset FAKE_FARM_LOG
 

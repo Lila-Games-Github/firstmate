@@ -18,8 +18,10 @@ never waits for the check sweep. serve takes the same per-task lock without
 blocking and exits at once when a collect or serve already holds it, and it
 moves into its own session so a watcher exit cannot kill a half-run helper.
 
-A request returns a pending lookup id when its local wait expires. The watcher
-keeps the request and publishes its eventual answer for `lookup REQUEST_ID`.
+A non-submit request returns a pending lookup id when its local wait expires.
+A test-service submit instead fails with an explicit unknown outcome at that
+deadline. The watcher keeps either request and publishes its eventual answer
+for `lookup REQUEST_ID`.
 """
 import hashlib
 import fcntl
@@ -136,7 +138,11 @@ def request(box, op, args):
             print(result.get("output", ""), end="")
             return int(result.get("code", 1))
         time.sleep(1)
-    print(f"pending: lane request {ident}; run {box / 'fm-lane-workspace-bridge.py'} lookup {ident} for its final answer")
+    lookup_command = f"{box / 'fm-lane-workspace-bridge.py'} lookup {ident}"
+    if op == "test-service" and args[:1] == ["submit"]:
+        print(f"error: timed out waiting for lane test-service submit {ident}; outcome unknown; run {lookup_command} for its final answer")
+        return 1
+    print(f"pending: lane request {ident}; run {lookup_command} for its final answer")
     return 0
 
 
