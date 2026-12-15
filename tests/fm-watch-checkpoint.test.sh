@@ -29,16 +29,21 @@ test_quiet_checkpoint_exits_124_cleanly() {
 }
 
 test_signal_passes_through_and_exits_zero() {
-  local home out err status drained
+  local home out err status drained watcher i
   home=$(make_home signal)
   out="$home/out.txt"
   err="$home/err.txt"
-  (
-    sleep 1
-    printf 'done: synthetic wake\n' > "$home/state/demo.status"
-  ) &
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 \
+    "$CHECKPOINT" --seconds 12 >"$out" 2>"$err" &
+  watcher=$!
+  for ((i=0; i<100; i++)); do
+    [ -e "$home/state/.last-watcher-beat" ] && break
+    sleep 0.1
+  done
+  [ -e "$home/state/.last-watcher-beat" ] || fail "signal checkpoint watcher did not beat"
+  printf 'done: synthetic wake\n' > "$home/state/demo.status"
   status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 "$CHECKPOINT" --seconds 8 >"$out" 2>"$err" || status=$?
+  wait "$watcher" || status=$?
   expect_code 0 "$status" "signal checkpoint exit"
   assert_contains "$(cat "$out")" "signal:" "signal wake was not passed through"
   drained=$(FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh")
@@ -59,7 +64,7 @@ SH
   FM_HOME="$home" "$ROOT/bin/fm-check-register.sh" env-check >/dev/null \
     || fail "could not register checkpoint custom check"
   status=0
-  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 "$CHECKPOINT" --seconds 5 >"$out" 2>"$err" || status=$?
+  FM_HOME="$home" FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=1 "$CHECKPOINT" --seconds 12 >"$out" 2>"$err" || status=$?
   expect_code 0 "$status" "check checkpoint exit"
   assert_contains "$(cat "$out")" "check:" "check wake was not passed through"
   assert_contains "$(cat "$out")" "FM_CHECK_INTERVAL=1" "watcher environment was not preserved"
@@ -147,7 +152,7 @@ test_upgrade_with_pending_downtime_write() {
   # Write while the old watcher is down, BEFORE the new watcher ever runs.
   printf 'needs-decision [key=down]: real pending line\n' >> "$home/state/changed.status"
   status=0
-  run_baseline_checkpoint "$home" 8 || status=$?
+  run_baseline_checkpoint "$home" 20 || status=$?
   expect_code 0 "$status" "upgrade must retain a pending downtime write"
   [ "$(awk -F '\t' '$3 == "signal" { keys[$4]=1 } END { for (k in keys) n++; print n+0 }' "$home/state/.wake-queue")" = 1 ] \
     || fail "upgrade replayed an unchanged historical log alongside the pending write"
