@@ -88,9 +88,17 @@ write_codex_catalog() {
 }
 
 enable_dispatch_profile() {
-  local home=$1
-  printf '%s\n' '{"rules":[{"when":"current events","use":{"harness":"grok","model":"grok-4","effort":"high"}}],"default":{"harness":"codex","model":"gpt-5","effort":"medium"}}' \
+  local home=$1 brief id result
+  printf '%s\n' '{"rules":[{"id":"current_events","when":"current events","use":{"harness":"grok","model":"grok-4","effort":"high"}}],"default":{"harness":"codex","model":"gpt-5","effort":"medium"}}' \
     > "$home/config/crew-dispatch.json"
+  result="$home/off-result.json"
+  printf '%s\n' '{"status":"off","reason":"resolver not enabled"}' > "$result"
+  for brief in "$home"/data/*/brief.md; do
+    [ -f "$brief" ] || continue
+    id=${brief#"$home"/data/}
+    id=${id%/brief.md}
+    python3 "$ROOT/bin/fm-routing-decision.py" write --home "$home" --task "$id" --brief "$brief" --config "$home/config/crew-dispatch.json" --record "$home/data/$id/routing-decision.json" --result "$result" || fail "could not record resolver-off fixture"
+  done
 }
 
 make_seeded_secondmate_home() {
@@ -363,12 +371,12 @@ SH
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
     "$id" "$PROJ_DIR" --harness codex --model gpt-5 --effort high \
-    --routing-rule 'current events' --routing-provider codex)
+    --routing-provider codex)
   status=$?
   expect_code 0 "$status" "explicit harness should satisfy active dispatch-profile requirement"
   assert_contains "$out" "spawned $id harness=codex" "spawn did not report explicit codex harness"
   assert_meta_profile "$HOME_DIR/state/$id.meta" codex gpt-5 high
-  assert_grep 'routing_rule=current events' "$HOME_DIR/state/$id.meta" "matched dispatch rule was not retained"
+  assert_grep 'routing_rule=manual' "$HOME_DIR/state/$id.meta" "manual fallback was not retained"
   assert_grep 'routing_harness=codex' "$HOME_DIR/state/$id.meta" "original harness was not retained"
   assert_grep 'routing_quota={"provider":"codex"' "$HOME_DIR/state/$id.meta" "provider quota snapshot was not retained"
   launch=$(cat "$LAUNCH_LOG")
@@ -477,7 +485,7 @@ test_active_dispatch_profile_allows_positional_harness() {
   enable_dispatch_profile "$HOME_DIR"
 
   out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
-    "$id" "$PROJ_DIR" codex --model gpt-5 --effort high --routing-reason 'manual quota exception')
+    "$id" "$PROJ_DIR" codex --model gpt-5 --effort high --routing-category fallback --routing-reason 'manual quota exception')
   status=$?
   expect_code 0 "$status" "positional harness should satisfy active dispatch-profile requirement"
   assert_contains "$out" "spawned $id harness=codex" "spawn did not report positional codex harness"
@@ -1459,12 +1467,6 @@ SH
   done
 }
 
-test_launch_environment_allowlist
-test_protected_adb_launch_environment
-test_launch_environment_invalid_config_refuses
-test_launch_environment_inaccessible_config_refuses
-test_launch_environment_inherited_by_secondmate
-test_launch_environment_inheritance_preserves_on_source_errors
 
 test_worker_launch_delivers_role_scope() {
   local rec id out launch kind prompt envelope encoded brief_kind brief content first_line role_line task_line inbox pointer
@@ -1699,7 +1701,57 @@ test_launch_target_overlay() {
   pass "launch overlay supplies recorded no-mistakes targets to custom briefs"
 }
 
+test_routing_launch_enforcement() {
+  local rec id result out status
+  rec=$(make_spawn_case routing-launch claude route-match route-mismatch route-override route-missing)
+  read_case_record "$rec"
+  printf '%s\n' '{"rules":[],"default":{"harness":"claude","model":"fable"}}' > "$HOME_DIR/config/crew-dispatch.json"
+  result="$CASE_DIR/clear-result.json"
+  printf '%s\n' '{"status":"clear","rule":"default","routing_rule":"default","chosen":{"profile":{"harness":"claude","model":"fable"},"provider":"claude"}}' > "$result"
+  for id in route-match route-mismatch route-override; do
+    python3 "$ROOT/bin/fm-routing-decision.py" write --home "$HOME_DIR" --task "$id" --brief "$HOME_DIR/data/$id/brief.md" --config "$HOME_DIR/config/crew-dispatch.json" --record "$HOME_DIR/data/$id/routing-decision.json" --result "$result" || fail "could not write routing fixture"
+  done
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" route-missing "$PROJ_DIR" --harness claude --model fable 2>&1)
+  status=$?
+  [ "$status" -ne 0 ] && assert_contains "$out" 'routing launch refused' "missing decision did not refuse"
+  [ ! -e "$HOME_DIR/state/route-missing.meta" ] || fail "missing decision published spawn metadata"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" route-mismatch "$PROJ_DIR" --harness claude --model sonnet 2>&1)
+  status=$?
+  [ "$status" -ne 0 ] && assert_contains "$out" 'profile differs from decision' "mismatched profile did not refuse"
+  [ ! -e "$HOME_DIR/state/route-mismatch.meta" ] || fail "mismatch published spawn metadata"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" route-match "$PROJ_DIR" --harness claude --model fable 2>&1)
+  expect_code 0 "$?" "matching decision should launch"
+  assert_grep 'routing_outcome=clear-adhered' "$HOME_DIR/state/route-match.meta" "matching launch lacked adherence outcome"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" route-override "$PROJ_DIR" --harness claude --model sonnet --routing-category owner --routing-reason 'owner selected Sonnet' 2>&1)
+  expect_code 0 "$?" "categorized owner override should launch"
+  assert_grep 'routing_outcome=owner-override' "$HOME_DIR/state/route-override.meta" "owner override lacked outcome"
+  mv "$HOME_DIR/config/crew-dispatch.json" "$CASE_DIR/saved-dispatch.json"
+  ln -s "$CASE_DIR/missing-dispatch.json" "$HOME_DIR/config/crew-dispatch.json"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" route-missing "$PROJ_DIR" --harness claude --model fable 2>&1)
+  status=$?
+  [ "$status" -ne 0 ] && assert_contains "$out" 'routing launch refused' "broken config link did not refuse"
+  rm "$HOME_DIR/config/crew-dispatch.json"
+  mv "$CASE_DIR/saved-dispatch.json" "$HOME_DIR/config/crew-dispatch.json"
+  pass "spawn refuses missing and mismatched decisions before metadata, and records adherence and owner override"
+}
+
+if [ "${FM_ROUTING_LAUNCH_ONLY:-0}" = 1 ]; then
+  test_routing_launch_enforcement
+  exit 0
+fi
+if [ "${FM_ACTIVE_PROFILE_ONLY:-0}" = 1 ]; then
+  test_active_dispatch_profile_allows_explicit_harness
+  exit 0
+fi
+
+test_launch_environment_allowlist
+test_protected_adb_launch_environment
+test_launch_environment_invalid_config_refuses
+test_launch_environment_inaccessible_config_refuses
+test_launch_environment_inherited_by_secondmate
+test_launch_environment_inheritance_preserves_on_source_errors
 test_direct_pr_launch_target_overlay
+test_routing_launch_enforcement
 test_launch_target_overlay
 test_worker_launch_delivers_role_scope
 test_no_profile_keeps_claude_profile_defaults

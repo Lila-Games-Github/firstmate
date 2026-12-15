@@ -737,6 +737,42 @@ TYPESAFE_API_KEY=$KEY run code out err "$BRIEF" --capability-evidence "$EVIDENCE
 assert_not_contains "$out" "  profile: --harness 'cursor'" "same-family reviewer is not selected"
 cp "$BASE_RULES" "$RULES"
 pass "decision record round trip, stale inputs, unknown id, and forbidden reviewer family"
+write_response "$RESPONSE" rule_4 0.9
+TYPESAFE_API_KEY=$KEY run code out err "$BRIEF"
+launch_base=(launch --home "$HOME_DIR" --task test-task --brief "$BRIEF" --config "$RULES" --record "$DECISION")
+validation=$($VALIDATOR "${launch_base[@]}" --harness cursor --model cursor-grok-4.6-medium --provider cursor --routing-rule rule_4)
+assert_equals 'pass: clear-adhered' "$validation" "clear launch follows recorded choice"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude || true)
+assert_equals 'refuse: profile differs from decision' "$validation" "contradicting launch refuses"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude --override-category owner --override-reason 'owner selected Claude for this task')
+assert_equals 'pass: owner-override' "$validation" "categorized owner override passes"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude --routing-rule arbitrary || true)
+assert_equals 'refuse: routing rule differs from decision' "$validation" "arbitrary routing rule cannot bypass"
+mv "$DECISION" "$TMP_ROOT/saved-decision.json"
+validation=$($VALIDATOR "${launch_base[@]}" --harness cursor --model cursor-grok-4.6-medium --provider cursor || true)
+assert_contains "$validation" 'invalid local input' "missing decision refuses"
+mv "$TMP_ROOT/saved-decision.json" "$DECISION"
+run code out err "$BRIEF"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude)
+assert_equals 'pass: recorded-fallback' "$validation" "recorded resolver-off allows existing intake"
+printf '%s\n' '{"status":"escalate","rule":"rule_3","reason":"approval required"}' > "$TMP_ROOT/approval-result.json"
+python3 "$VALIDATOR" write --home "$HOME_DIR" --task test-task --brief "$BRIEF" --config "$RULES" --record "$DECISION" --result "$TMP_ROOT/approval-result.json"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model opus --provider claude --override-category owner --override-reason 'owner choice' || true)
+assert_equals 'refuse: captain approval required' "$validation" "override never bypasses approval"
+printf '%s\n' '{"status":"error","reason":"resolver unavailable"}' > "$TMP_ROOT/error-result.json"
+python3 "$VALIDATOR" write --home "$HOME_DIR" --task test-task --brief "$BRIEF" --config "$RULES" --record "$DECISION" --result "$TMP_ROOT/error-result.json"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model sonnet --provider claude --routing-rule rule_4)
+assert_equals 'pass: recorded-fallback' "$validation" "resolver-error intake may choose a configured rule"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model opus --provider claude --routing-rule rule_3 --override-category owner --override-reason 'owner choice' || true)
+assert_equals 'refuse: captain approval required' "$validation" "a selected manual rule keeps its approval gate"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model opus --provider claude --routing-rule rule_3 --approval-reason 'captain approved this rule')
+assert_equals 'pass: recorded-fallback' "$validation" "separate approval reason clears the rule gate"
+pass "launch verdict distinguishes adherence, categorized override, missing record, off fallback, and approval"
+printf '%s\n' '{"default":{"harness":"claude","model":"fable"}}' > "$RULES"
+run code out err "$BRIEF"
+validation=$($VALIDATOR "${launch_base[@]}" --harness claude --model fable)
+assert_equals 'pass: recorded-fallback' "$validation" "default-only configuration retains recorded-off fallback"
+pass "default-only dispatch configuration remains valid at launch"
 run code out err --help
 expect_code 0 "$code" "--help exits 0"
 assert_contains "$out" 'Usage:' "--help prints usage"

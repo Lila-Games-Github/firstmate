@@ -108,6 +108,23 @@ if [ -z "$TYPESAFE_API_KEY_PRIVATE" ]; then
   TYPESAFE_API_KEY_PRIVATE=$(fmx_env_get TYPESAFE_API_KEY "$FM_HOME/.env")
 fi
 if [ -z "$TYPESAFE_API_KEY_PRIVATE" ]; then
+  if [ -f "$RULES_PATH" ] && [ -n "$BRIEF" ] && [ -r "$BRIEF" ]; then
+    home_real=$(realpath "$FM_HOME") || die "could not resolve home path"
+    brief_real=$(realpath "$BRIEF") || die "could not resolve brief path"
+    case "$brief_real" in
+      "$home_real"/data/*/brief.md)
+        task_id=${brief_real#"$home_real"/data/}
+        task_id=${task_id%/brief.md}
+        case "$task_id" in
+          */*|'') die "brief has invalid task identity" ;;
+        esac
+        off_result=$(mktemp) || die "mktemp failed"
+        printf '%s\n' '{"status":"off","reason":"resolver not enabled"}' > "$off_result"
+        python3 "$SCRIPT_DIR/fm-routing-decision.py" write --home "$FM_HOME" --task "$task_id" --brief "$BRIEF" --config "$RULES_PATH" --record "$FM_HOME/data/$task_id/routing-decision.json" --result "$off_result" || { rm -f "$off_result"; die "decision record write failed"; }
+        rm -f "$off_result"
+        ;;
+    esac
+  fi
   echo "dispatch-resolve: off (TYPESAFE_API_KEY absent from the environment and $FM_HOME/.env)" >&2
   exit 0
 fi
@@ -261,6 +278,7 @@ emit_error() {
 }
 
 if [ "$RULE_COUNT" -eq 0 ]; then
+  record_decision '{"status":"escalate","reason":"no rules to match"}'
   no_rules
 fi
 
