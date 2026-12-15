@@ -117,6 +117,8 @@
 # destination, normal-case deduplication, and at-least-once recovery.
 # A landed merge whose outcome cannot be written is reported loudly rather than
 # misreported as a failed merge.
+# A confirmed task merge then attempts guarded copy return through
+# bin/fm-return-landed-copies.sh after its merge control lock is released.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -1270,3 +1272,8 @@ case "$outcome_rc" in
     printf 'actionable: merged %s but could not record the outcome for supervision\n' "$URL" >&2
     ;;
 esac
+if [ "$TASKLESS" = false ] && [ "$outcome_rc" -eq 0 ]; then
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    "$SCRIPT_DIR/fm-return-landed-copies.sh" task "$ID" \
+    || printf 'warning: merged %s but its copy still needs guarded return\n' "$URL" >&2
+fi

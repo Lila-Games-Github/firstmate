@@ -1018,6 +1018,125 @@ test_local_only_merged_to_local_main_allows() {
   pass "local-only worktree with work merged into local main is torn down (no regression)"
 }
 
+# The merge and allocation hooks use this public entrypoint; its task form
+# receives a confirmed merge, while project scans durable landed reservations.
+run_landed_return() { # <case-dir> <task|project> [merge-time]
+  local case_dir=$1 mode=$2; shift 2
+  FM_HOME="$case_dir" FM_ROOT_OVERRIDE="$ROOT" \
+  FM_STATE_OVERRIDE="$case_dir/state" FM_DATA_OVERRIDE="$case_dir/data" \
+  FM_CONFIG_OVERRIDE="$case_dir/config" \
+  PATH="$case_dir/fakebin:$PATH" \
+    "$ROOT/bin/fm-return-landed-copies.sh" "$mode" "$@"
+}
+
+test_landed_return_external_pr_and_protected_copy() {
+  local case_dir head rc
+  case_dir=$(make_case return-external-pr)
+  write_meta "$case_dir" direct-PR ship
+  wt_commit_file "$case_dir" feature.txt landed
+  append_pr_meta_for_current_head "$case_dir"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_pr_merged_for_head "$case_dir" "$head"
+  # Publish the same authenticated merge marker the watcher writes.
+  # shellcheck source=bin/fm-pr-lib.sh
+  . "$ROOT/bin/fm-pr-lib.sh"
+  fm_pr_poll_merge_mark_notified "$case_dir/state" task-x1 github github.com example/repo 7 \
+    || fail 'external merge: could not publish fixture marker'
+  run_landed_return "$case_dir" project "$case_dir/project" > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "external merge: guarded return failed: $(cat "$case_dir/stderr")"
+  [ ! -e "$case_dir/state/task-x1.meta" ] || fail 'external merge: reservation remained after safe return'
+  [ -s "$case_dir/data/merge-returns.jsonl" ] || fail 'external merge: elapsed record absent'
+  jq -e '.elapsed_seconds != null and .elapsed_seconds >= 0' "$case_dir/data/merge-returns.jsonl" >/dev/null \
+    || fail 'external merge: available forge merge time was not measured'
+  assert_grep 'safe return task-x1' "$case_dir/stdout" 'external merge: safe return unreported'
+
+  case_dir=$(make_case return-protected-pr)
+  write_meta "$case_dir" direct-PR ship
+  wt_commit_file "$case_dir" feature.txt landed
+  append_pr_meta_for_current_head "$case_dir"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_pr_merged_for_head "$case_dir" "$head"
+  wt_commit_file "$case_dir" retained.txt protected 'unlanded protected work'
+  rc=0
+  run_landed_return "$case_dir" task task-x1 > "$case_dir/stdout" 2> "$case_dir/stderr" || rc=$?
+  expect_code 1 "$rc" 'protected merge: guarded return must refuse unlanded work'
+  [ -e "$case_dir/state/task-x1.meta" ] && [ -e "$case_dir/wt/retained.txt" ] \
+    || fail 'protected merge: refusal discarded reserved work'
+  [ ! -e "$case_dir/data/merge-returns.jsonl" ] \
+    || fail 'protected merge: refusal recorded a false safe return'
+  pass 'externally merged PR returns safely and known-bad unlanded copy remains protected'
+}
+
+test_landed_return_self_merged_pr() {
+  local case_dir head
+  case_dir=$(make_case return-self-merged-pr)
+  write_meta "$case_dir" direct-PR ship
+  wt_commit_file "$case_dir" feature.txt landed
+  append_pr_meta_for_current_head "$case_dir"
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  add_gh_pr_merged_for_head "$case_dir" "$head"
+  run_landed_return "$case_dir" task task-x1 > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "self merge: guarded return failed: $(cat "$case_dir/stderr")"
+  [ ! -e "$case_dir/state/task-x1.meta" ] || fail 'self merge: reserved copy remained'
+  jq -e '.elapsed_seconds != null and .elapsed_seconds >= 0' "$case_dir/data/merge-returns.jsonl" >/dev/null \
+    || fail 'self merge: available forge merge time was not measured'
+  pass 'locally performed PR merge returns the copy through guarded teardown'
+}
+
+test_landed_return_local_merge_before_allocation() {
+  local case_dir head
+  case_dir=$(make_case return-local-merge)
+  write_meta "$case_dir" local-only ship
+  wt_commit "$case_dir" 'local landed work'
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/main "$head"
+  printf 'sha=%s\nmerged_at=2026-06-26T00:00:00Z\n' "$head" \
+    > "$case_dir/state/task-x1.local-merge-return"
+  run_landed_return "$case_dir" project "$case_dir/project" > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail "local merge: pre-allocation reconcile failed: $(cat "$case_dir/stderr")"
+  [ ! -e "$case_dir/state/task-x1.meta" ] || fail 'local merge: landed reservation remained'
+  [ ! -e "$case_dir/state/task-x1.local-merge-return" ] || fail 'local merge: retry marker remained'
+  [ -s "$case_dir/data/merge-returns.jsonl" ] || fail 'local merge: return record absent'
+  jq -e '.elapsed_seconds != null and .elapsed_seconds >= 0' "$case_dir/data/merge-returns.jsonl" >/dev/null \
+    || fail 'local merge: known merge time was not measured'
+  pass 'local merge reservation is returned before allocation'
+}
+
+test_landed_return_concurrent_reconciliation() {
+  local case_dir head first second count
+  case_dir=$(make_case return-concurrent)
+  write_meta "$case_dir" local-only ship
+  wt_commit "$case_dir" 'local landed work'
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/main "$head"
+  printf 'sha=%s\nmerged_at=2026-06-26T00:00:00Z\n' "$head" \
+    > "$case_dir/state/task-x1.local-merge-return"
+  run_landed_return "$case_dir" project "$case_dir/project" > "$case_dir/first.out" 2> "$case_dir/first.err" &
+  first=$!
+  run_landed_return "$case_dir" project "$case_dir/project" > "$case_dir/second.out" 2> "$case_dir/second.err" &
+  second=$!
+  wait "$first" || fail 'concurrent reconcile: first allocation precheck failed'
+  wait "$second" || fail 'concurrent reconcile: second allocation precheck failed'
+  [ ! -e "$case_dir/state/task-x1.meta" ] || fail 'concurrent reconcile: landed reservation remained'
+  count=$(wc -l < "$case_dir/data/merge-returns.jsonl")
+  expect_code 1 "$count" 'concurrent reconcile: safe return was recorded more than once'
+  pass 'concurrent pre-allocation reconciliation returns one reserved copy once'
+}
+
+test_landed_return_requires_local_receipt_marker() {
+  local case_dir head
+  case_dir=$(make_case return-no-receipt)
+  write_meta "$case_dir" local-only ship
+  wt_commit "$case_dir" 'local work without receipt'
+  head=$(git -C "$case_dir/wt" rev-parse HEAD)
+  git -C "$case_dir/project" update-ref refs/heads/main "$head"
+  run_landed_return "$case_dir" project "$case_dir/project" > "$case_dir/stdout" 2> "$case_dir/stderr" \
+    || fail 'missing receipt: pre-allocation scan errored'
+  [ -e "$case_dir/state/task-x1.meta" ] || fail 'missing receipt: copy retired without successful merge receipt'
+  [ ! -e "$case_dir/data/merge-returns.jsonl" ] || fail 'missing receipt: safe return falsely recorded'
+  pass 'a local branch already contained in main is retained without its merge receipt marker'
+}
+
 # Record a landing branch on the task's meta, the way fm-spawn/fm-landing-branch
 # would. Args: case_dir branch
 append_landing_branch_meta() {
@@ -4430,6 +4549,11 @@ test_teardown_closes_the_backlog_item_itself
 test_teardown_manual_backend_leaves_the_backlog_to_the_operator
 test_local_only_truly_unpushed_refuses
 test_local_only_merged_to_local_main_allows
+test_landed_return_external_pr_and_protected_copy
+test_landed_return_self_merged_pr
+test_landed_return_local_merge_before_allocation
+test_landed_return_concurrent_reconciliation
+test_landed_return_requires_local_receipt_marker
 test_landing_branch_merged_allows
 test_landing_branch_unmerged_refuses
 test_no_landing_branch_dev_merge_still_refuses
