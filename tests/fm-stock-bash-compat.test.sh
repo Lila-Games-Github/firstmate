@@ -78,6 +78,7 @@ case "${0##*/}" in
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
   fm-remote-child-check.test.sh) key=remote-child; count=1 ;;
+  fm-dispatch-resolve.test.sh) key=dispatch-decision; count=20 ;;
   *) exit 2 ;;
 esac
 if [ "${FM_TEST_HANG_CONSUMER:-}" = "$key" ]; then
@@ -127,7 +128,8 @@ SH
     fm-fresh-reader.test.sh \
     fm-remote-landing.test.sh \
     fm-task-delivery.test.sh \
-    fm-remote-child-check.test.sh
+    fm-remote-child-check.test.sh \
+    fm-dispatch-resolve.test.sh
   do
     cp "$tmp/tests/consumer.sh" "$tmp/tests/$file"
   done
@@ -159,6 +161,7 @@ run_fixture() {
     FM_STOCK_BASH_PR_COMMENT_RELAY_TIMEOUT=1 \
     FM_STOCK_BASH_PR_WAIT_TIMEOUT=1 \
     FM_STOCK_BASH_FRESH_READER_TIMEOUT=1 \
+    FM_STOCK_BASH_DISPATCH_DECISION_TIMEOUT=1 \
     "$@" /bin/bash bin/fm-stock-bash-compat.sh 2>&1)
 }
 
@@ -191,7 +194,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 33 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 34 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -251,6 +254,7 @@ pr-comment-relay|PR comment relay delivery, cursor and failure wake
 pr-wait|PR wait deadline and one-rerun observer
 fresh-reader|fresh-reader pre-send model contract
 owner-authority|authority CLI through session-start compaction
+dispatch-decision|typed dispatch decision record and validator
 EOF
   pass "stock Bash compatibility: every hung consumer is named, streamed, and independently bounded"
 }
