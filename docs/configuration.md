@@ -103,6 +103,7 @@ state/               runtime records and signals; gitignored
   <id>.pr-poll-retirement  private identity-bound crash-recovery receipt for one exact validated merged result; removed after its poll artifacts retire
   <id>.merge-authority  private canonical-PR-bound authority persisted after firstmate's forge merge request is accepted and consumed by a later merged poll; bin/fm-merge-authority-lib.sh owns its format and lifecycle
   <id>.pr-comment-relay  per-task cursor of PR comments already relayed to the worker, written at PR registration and by the detached relay sweep, removed by teardown; bin/fm-pr-comment-relay.py owns its format and lifecycle
+  pr-review-subscriptions/  URL-keyed review subscriptions independent of scout and implementation task cleanup; bin/fm-pr-comment-relay.py owns registration, cursor and retirement, and binds a no-op review-pr-subscriptions.check.sh through the existing custom-check registration while any remain active
   <id>.pr-poll-merge-notified  canonical PR identity of the last merge outcome delivered for this task; bin/fm-pr-lib.sh owns the marker format and identity mechanics, while bin/fm-merge-outcome-lib.sh owns locked publication, duplicate suppression, and replacement
   branch-outcomes.jsonl .branch-outcomes-cursor .branch-outcomes-processed .<task>.branch-outcome-index .branch-outcome-index-ready  Pi supervision-branch durable outcome store, its read cursor, main's processed marker, bounded latest per-task status-coverage caches, and their recovery marker; bin/fm-branch-outcome.sh owns the formats
   branch-session/ .branch-session .branch-mirror-cursor  the branch's per-main-session conversations, the pointer to the current one, and the dialog-mirror cursor; extension-owned (docs/pi-supervision-branch.md)
@@ -642,6 +643,29 @@ While typed resolution is active, malformed `approval`, `floor`, and present `pr
 Missing `jq` is reported through the normal `MISSING: jq` install-consent flow.
 While the file remains present, no crewmate or scout spawn may proceed without an explicit resolved harness; malformed configuration must be reported and corrected rather than selected around.
 Secondmate homes inherit this file from the primary, so a secondmate's own crewmates apply the same dispatch profile behavior.
+
+### Weekly catalog discovery
+
+The weekly routing review runs `FM_HOME=<home> python3 bin/fm-routing-discover.py` after the weekly check has fired.
+The check only emits a review reminder; its marker is not evidence that discovery completed.
+The command reads the effective home's `config/crew-dispatch.json`, the Codex installed cache, the Playbot lane catalog, Pi's `--list-models` output, and `bin/fm-routing-prices.json`.
+Claude has no verified model inventory in this integration and is reported as `unsupported-discovery`.
+An unreadable, incomplete, or older than 14 days file catalog is `unknown`; Pi's inventory age is unavailable and is stated as such.
+Catalog presence and price changes are discovery facts, not claims about speed or suitability; speed requires observed task records in the routing review.
+
+The command prints one JSON line with `report`, `note` (null when silent), `source_count` (configured tools), and `observed_count` (models in complete inventories).
+It writes `data/routing-discovery/report.json` with per-tool source and observed counts, findings, unresolved limitation rechecks, and new rechecks.
+Each complete tool read replaces only that tool's last-good snapshot; an unknown read keeps its last-good snapshot and never implies model removal.
+The first complete read is a baseline and reports configured incompatibilities without announcing the existing model set.
+Later reads report each new model, removal, newly supported effort, and price change with evidence in the existing price table once per changed fact.
+`data/routing-discovery/note.txt` exists only for a newly actionable configured incompatibility or newly scheduled limitation recheck, as one consolidated note per run.
+An unresolved recheck remains in the report without producing another note; the reviewer resolves it by updating or removing its config record after a real test.
+
+Optional `routing_exceptions` entries in `config/crew-dispatch.json` have the exact fields `id`, `tool`, `tested_version`, `limitation`, and `recheck_condition`.
+Use `recheck_condition: "tool-version-change"`; `tested_version` is the exact installed `--version` output for Codex, Claude, or Pi, and the Playbot desktop app bundle's `app-asar-sha256:` fingerprint.
+Use `null` when the tested version was never recorded; the report lists that exception as unverifiable without treating it as a completed test.
+Each ID identifies one limitation and must be unique, so several rules depending on the same limitation need one record.
+The reviewer records the applicable rule in the limitation text and updates `tested_version` only after the limitation is re-tested.
 
 ## Routing ledger (data/routing-ledger.jsonl)
 
@@ -1622,6 +1646,10 @@ A CLEAN review may use empty findings and evidence arrays.
 Additional fields are accepted and retained with the complete review record in the ledger; publication receipts remain separate so later reviews can identify the exact prior basis.
 A tracked head becomes finished-not-posted only after the task status has a final `done:` event and its per-PR post artifact, optional inline comments, and structured review record validate.
 A legacy row lacking any required identity or findings field never qualifies a head for equivalence to a completed review.
+`bin/fm-review-plan.py` makes the pre-review decision against this same ledger before a reviewer starts, using a local repository with the exact PR head and base objects and a conflict-provenance input.
+Its JSON decision names the previous reviewed head, current head and base, scope, reason, changed paths, consumers, and outstanding findings; `--brief` writes that decision for the reviewer.
+A refresh and a mechanically proven equivalent change inherit the prior verdict with an explicit `inheritedFrom` label; evidence receipts record arrival without accepting an outstanding requirement.
+Unknown conflict provenance, a reproduced conflict, uncertain history, or an uncertain impact requires reviewer judgement.
 A failed or held task is not publishable, and a new PR head is a new record.
 Posting is a separate explicit firstmate decision and requires the same completion evidence.
 The private ledger in `data/review-post/ledger.json` holds independent GitHub review and Playbot notice receipts keyed by repository, PR number, and full reviewed head.

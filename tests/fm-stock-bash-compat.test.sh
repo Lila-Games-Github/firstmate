@@ -69,7 +69,7 @@ case "${0##*/}" in
   fm-worker-doorbell.test.sh) key=doorbell; count=5 ;;
   fm-lane-send.test.sh) key=lane-send; count=6 ;;
   fm-farm-results.test.sh) key=farm-results; count=9 ;;
-  fm-pr-comment-relay.test.sh) key=pr-comment-relay; count=10 ;;
+  fm-pr-comment-relay.test.sh) key=pr-comment-relay; count=15 ;;
   fm-pr-wait.test.sh) key=pr-wait; count=1 ;;
   fm-fix-stage.test.sh) key=fix-stage; count=10 ;;
   fm-request-intake.test.sh) key=request-intake; count=6 ;;
@@ -77,7 +77,7 @@ case "${0##*/}" in
   fm-fresh-reader.test.sh) key=fresh-reader; count=1 ;;
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
-  fm-remote-child-check.test.sh) key=remote-child; count=1 ;;
+  fm-remote-child-check.test.sh) key=remote-child; count=4 ;;
   *) exit 2 ;;
 esac
 if [ "${FM_TEST_HANG_CONSUMER:-}" = "$key" ]; then

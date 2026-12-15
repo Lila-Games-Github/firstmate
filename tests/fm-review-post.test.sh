@@ -50,7 +50,8 @@ if '/pulls/' in endpoint and '/reviews' in endpoint:
   else: emit(w['reviews'])
 elif '/pulls/' in endpoint:
   n=int(endpoint.split('/pulls/')[1].split('?')[0]); rows=[x for x in w['prs'] if x['number']==n]
-  emit([[x['number'],x['head'],x['author'],x['base'],x['state']] for x in rows])
+  if '.base.sha' in jq: emit([[x['head'],x.get('base_sha','c'*40)] for x in rows])
+  else: emit([[x['number'],x['head'],x['author'],x['base'],x['state']] for x in rows])
 else:
   assert jq.startswith('.[]|')
   page=int(endpoint.rsplit('page=',1)[1]); per=int(endpoint.split('per_page=')[1].split('&')[0]); rows=[x for x in w['prs'] if x['state']=='open' and x['base']=='development'][(page-1)*per:page*per]
@@ -169,6 +170,12 @@ else:
     w=json.loads(world.read_text()); w['prs'][0]['head']=other; world.write_text(json.dumps(w))
     assert '7@bbbbbbbbb unreviewed' in good('check').stdout
     good('disarm'); assert not (home/'state/review-post.check.sh').exists()
+    reset()
+    decision={'scope':'scoped','head':sha,'base':'c'*40}
+    (home/'data/review-post/ledger.json').write_text(json.dumps({'version':1,'records':{f'example/repo#7@{sha}':{'state':'needs-review','task':'review-a','verdict':'BLOCK','decision':decision}}}))
+    w=json.loads(world.read_text()); w['prs'][0]['base_sha']='e'*40; world.write_text(json.dumps(w))
+    bad(*args,contains='stale review: PR head or base changed')
+    assert json.loads(world.read_text())['gh_writes']==0
     config['authors']['alice']['id']=''; (home/'config/review-post.json').write_text(json.dumps(config))
     bad('check',contains='invalid author recipient')
     config['authors']['alice']['id']='agent-1'

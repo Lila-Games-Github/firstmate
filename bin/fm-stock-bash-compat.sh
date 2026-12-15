@@ -212,7 +212,7 @@ run_consumer lane-send "lane test-service completion delivery" "$LANE_SEND_TIMEO
 run_consumer farm-results "fallback farm-result delivery and submit worker binding" "$FARM_RESULTS_TIMEOUT" 9 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-farm-results.test.sh"
 # The watcher starts fm-pr-comment-relay.py, which delivers through fm-send.sh and queues wakes through fm-wake-lib.sh.
-run_consumer pr-comment-relay "PR comment relay delivery, cursor and failure wake" "$PR_COMMENT_RELAY_TIMEOUT" 10 \
+run_consumer pr-comment-relay "PR comment relay delivery, cursor and failure wake" "$PR_COMMENT_RELAY_TIMEOUT" 15 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-pr-comment-relay.test.sh"
 remote_landing_assertions=14
 [ "${FM_SKIP_TESTFARM:-}" != 1 ] || remote_landing_assertions=11
@@ -227,7 +227,7 @@ run_consumer remote-landing "remote branch import and workstation landing" "$MER
   "$STOCK_BASH" "$ROOT/tests/fm-remote-landing.test.sh"
 run_consumer remote-export "remote local-only brief launch and promotion" "$MERGE_TIMEOUT" 1 \
   env FM_TASK_DELIVERY_TEST_ONLY=remote-local "$STOCK_BASH" "$ROOT/tests/fm-task-delivery.test.sh"
-run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$MERGE_TIMEOUT" 1 \
+run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$MERGE_TIMEOUT" 4 \
   "$STOCK_BASH" "$ROOT/tests/fm-remote-child-check.test.sh"
 # Covers watcher scan/surface, PR and merge boundaries, and board projection.
 run_consumer fix-stage "per-fix stage boundaries and consumers" "$FIX_STAGE_TIMEOUT" 10 \

@@ -6,7 +6,7 @@
 set -eu
 SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 FM_HOME=${FM_HOME:?FM_HOME is required}
-exec python3 - "$FM_HOME" "$SCRIPT_DIR/fm-crew-state.sh" <<'PY'
+exec python3 - "$FM_HOME" "$SCRIPT_DIR/fm-crew-state.sh" "$SCRIPT_DIR/fm-secondmate-queue-row.awk" <<'PY'
 import json
 import os
 import re
@@ -14,9 +14,29 @@ import subprocess
 import sys
 import time
 
-home, crew_state = sys.argv[1:]
+home, crew_state, queue_filter = sys.argv[1:]
 state_dir = os.path.join(home, 'state')
 now = int(time.time())
+queue_path = os.path.join(state_dir, '.wake-queue')
+queue = {'status': 'empty'}
+try:
+    if os.path.islink(queue_path):
+        raise ValueError('unsafe queue')
+    if os.path.exists(queue_path):
+        stat = os.stat(queue_path)
+        if not os.path.isfile(queue_path) or stat.st_size > 4 * 1024 * 1024:
+            raise ValueError('unsafe or oversized queue')
+        result = subprocess.run(['awk', '-f', queue_filter, queue_path], capture_output=True, text=True, timeout=2)
+        if result.returncode != 0:
+            raise ValueError('queue read failed')
+        identity = result.stdout.strip()
+        if identity:
+            match = re.fullmatch(r'([0-9]+)\t([0-9]+)', identity)
+            if not match:
+                raise ValueError('invalid queue identity')
+            queue = {'status': 'actionable', 'epoch': match.group(1), 'sequence': match.group(2)}
+except (OSError, ValueError, subprocess.TimeoutExpired):
+    queue = {'status': 'unknown'}
 pending = None
 try:
     log = os.path.join(state_dir, 'parent-replies.status')
@@ -30,10 +50,10 @@ rows = []
 try:
     names = sorted(name for name in os.listdir(state_dir) if name.endswith('.meta'))
 except OSError as exc:
-    print(json.dumps({'schema': 'fm-remote-child-inventory.v1', 'status': 'unknown', 'reason': str(exc), 'children': []}))
+    print(json.dumps({'schema': 'fm-remote-child-inventory.v2', 'status': 'unknown', 'reason': str(exc), 'queue': queue, 'children': []}))
     sys.exit(0)
 if len(names) > 64:
-    print(json.dumps({'schema': 'fm-remote-child-inventory.v1', 'status': 'unknown', 'reason': 'more than 64 child records', 'children': []}))
+    print(json.dumps({'schema': 'fm-remote-child-inventory.v2', 'status': 'unknown', 'reason': 'more than 64 child records', 'queue': queue, 'children': []}))
     sys.exit(0)
 for name in names:
     child = name[:-5]
@@ -57,5 +77,5 @@ for name in names:
         rows.append({'id': child, 'state': verdict, 'source': source, 'detail': detail[:500], 'pr': fields.get('pr', '')[:500], 'progress_epoch': progress, 'age_seconds': max(0, now - progress)})
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         rows.append({'id': child, 'state': 'unknown', 'source': 'none', 'detail': str(exc)[:500], 'pr': '', 'progress_epoch': 0, 'age_seconds': 0})
-print(json.dumps({'schema': 'fm-remote-child-inventory.v1', 'status': 'ok', 'observed_epoch': now, 'parent_channel_unacked_bytes': pending, 'children': rows}, separators=(',', ':')))
+print(json.dumps({'schema': 'fm-remote-child-inventory.v2', 'status': 'ok', 'observed_epoch': now, 'parent_channel_unacked_bytes': pending, 'queue': queue, 'children': rows}, separators=(',', ':')))
 PY
