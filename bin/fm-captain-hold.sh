@@ -951,11 +951,39 @@ command_scan() {
   done
 }
 
+# One open-row list plus one parse of the markdown backlog, instead of one
+# bounded row read per open item: the turn-end guard runs this on every reply,
+# and per-row reads cost minutes on a backlog with hundreds of open items.
+# Any row the file and the list do not agree on falls back to per-row reads.
+pending_from_backlog_file() {  # prints the count; 3 means fall back
+  local data root backend file rows out status=0
+  data=$(fm_backlog_data_absolute "$DATA") || return 3
+  root=$(fm_backlog_root "$data") || return 3
+  backend=$(fm_tasks_axi_backend "$root") || return 3
+  [ "$backend" = markdown ] || return 3
+  file=$(fm_backlog_file "$data") || return 3
+  rows=$(fm_backlog_row_list "$data" --fields held 2>/dev/null) || return 3
+  rows=$(printf '%s\n' "$rows" | awk -F, '
+    /^  [A-Za-z0-9._-]+,/ {
+      id = $1
+      sub(/^ +/, "", id)
+      if ($2 != "done") print id "\t" $2 "\t" $NF
+    }
+  ')
+  out=$(printf '%s\n' "$rows" | python3 "$SCRIPT_DIR/fm-hold-policy.py" pending "$file" 2>/dev/null) || status=$?
+  case "$status" in
+    0) printf '%s\n' "$out" ;;
+    4) fail "invalid hold policy on $out" ;;
+    *) return 3 ;;
+  esac
+}
+
 command_pending() {
   local ids id show body status count=0
   if ! timed_hold_inventory_present; then
     printf '0\n'; return 0
   fi
+  pending_from_backlog_file && return 0
   ids=$(open_task_ids) || fail "cannot read timed hold inventory"
   for id in $ids; do
     task_show_or_fail "$id" "timed hold $id disappeared"
