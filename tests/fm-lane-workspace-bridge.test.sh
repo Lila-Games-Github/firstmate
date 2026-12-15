@@ -59,7 +59,8 @@ python3 "$bridge" collect "$home" sample "$worker" > /dev/null
 (cd "$worker" && python3 .firstmate/sample/fm-lane-workspace-bridge.py request base-check "$landing" > "$tmp/base-check.out" 2>&1) &
 request_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  [ "$(find "$box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 2 ] && break
+  # Earlier rejected requests remain in this fixture; wait for the new request.
+  [ "$(find "$box/requests" -maxdepth 1 -name '[a-f0-9]*.json' | wc -l)" -ge 1 ] && break
   sleep 1
 done
 python3 "$bridge" collect "$home" sample "$worker" > /dev/null
@@ -68,7 +69,7 @@ grep -q 'current:' "$tmp/base-check.out" || fail "workspace helper did not retur
 (cd "$worker" && python3 .firstmate/sample/fm-lane-workspace-bridge.py request uid-collisions check "$target" > "$tmp/uid.out" 2>&1) &
 request_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  [ "$(find "$box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 2 ] && break
+  [ "$(find "$box/requests" -maxdepth 1 -name '[a-f0-9]*.json' | wc -l)" -ge 2 ] && break
   sleep 1
 done
 python3 "$bridge" collect "$home" sample "$worker" > /dev/null
@@ -240,6 +241,8 @@ for mode in local-only direct-PR no-mistakes; do
   if grep -F "$tmp" "$file" >/dev/null || grep -F "$ROOT" "$file" >/dev/null; then
     fail "$mode lane brief named a path outside its workspace"
   fi
+  grep -F 'send its exact ticket IDs and candidate PR URLs to firstmate' "$file" >/dev/null \
+    || fail "$mode lane brief omitted the workspace-safe landed-ticket request"
   python3 - "$file" <<'PY' || fail "$mode lane brief contains an absolute filesystem path"
 import pathlib
 import re

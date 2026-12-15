@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Behavioral checks for merged PR ticket leads.
 set -eu
+# shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 TMP_ROOT=$(fm_test_tmproot fm-ticket-pr-check)
 mkdir -p "$TMP_ROOT/bin"
