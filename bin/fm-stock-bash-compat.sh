@@ -236,7 +236,7 @@ run_consumer remote-child "remote secondmate child heartbeat and parent ack" "$M
 # Covers watcher scan/surface, PR and merge boundaries, and board projection.
 run_consumer fix-stage "per-fix stage boundaries and consumers" "$FIX_STAGE_TIMEOUT" 10 \
   "$STOCK_BASH" "$ROOT/tests/fm-fix-stage.test.sh"
-run_consumer dispatch-decision "typed dispatch decision record and validator" "$DISPATCH_DECISION_TIMEOUT" 20 \
+run_consumer dispatch-decision "typed dispatch decision record and validator" "$DISPATCH_DECISION_TIMEOUT" 22 \
   "$STOCK_BASH" "$ROOT/tests/fm-dispatch-resolve.test.sh"
 run_consumer dispatch-launch "spawn invokes the local launch verdict" "$DISPATCH_LAUNCH_TIMEOUT" 1 \
   env FM_ROUTING_LAUNCH_ONLY=1 "$STOCK_BASH" "$ROOT/tests/fm-spawn-dispatch-profile.test.sh"
