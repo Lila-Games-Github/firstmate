@@ -1463,6 +1463,10 @@ test_crew_dispatch_validation() {
     mkdir -p "$case_dir/home/config"
     printf '%s\n' manual > "$case_dir/home/config/backlog-backend"
     printf '%s\n' "$body" > "$case_dir/home/config/crew-dispatch.json"
+    if [ "$label" != "missing rule id is flagged" ] && jq -e . "$case_dir/home/config/crew-dispatch.json" >/dev/null 2>&1; then
+      jq 'if (.rules | type) == "array" then .rules |= (to_entries | map(.value + {id: ("rule_" + ((.key + 1) | tostring))})) else . end' "$case_dir/home/config/crew-dispatch.json" > "$case_dir/dispatch-with-ids.json"
+      mv "$case_dir/dispatch-with-ids.json" "$case_dir/home/config/crew-dispatch.json"
+    fi
     fakebin=$(make_fake_toolchain "$case_dir")
     add_real_jq "$fakebin"
     codex_home="$case_dir/codex-home"
@@ -1491,6 +1495,7 @@ test_crew_dispatch_validation() {
     esac
   done <<'ROWS'
 malformed dispatch config is flagged^{"rules":[^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - malformed JSON
+missing rule id is flagged^{"rules":[{"when":"anything","use":{"harness":"codex"}}]}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - each rule needs a stable id matching ^[a-z][a-z0-9_-]*$ other than default
 unverified dispatch harness is flagged^{"rules":[{"when":"anything","use":{"harness":"spaceship"}}],"default":{"harness":"codex"}}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - unverified harness: spaceship
 Playbot profile is accepted^{"rules":[{"when":"FrogPile work","use":[{"surface":"playbot","model":"gpt-6.2-sol","effort":"medium"},{"harness":"codex"}]}]}^empty^
 unknown Playbot model is flagged^{"rules":[{"when":"FrogPile work","use":{"surface":"playbot","model":"not-listed","effort":"medium"}}]}^exact^CREW_DISPATCH: invalid config/crew-dispatch.json - unknown Playbot model: not-listed
@@ -1571,6 +1576,8 @@ ROWS
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" \
     FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
   [ -z "$out" ] || fail "resolver-only fields must be ignored without the typed key, got: $out"
+  jq '.rules[0].id = "rule_1"' "$case_dir/home/config/crew-dispatch.json" > "$case_dir/typed-dispatch.json"
+  mv "$case_dir/typed-dispatch.json" "$case_dir/home/config/crew-dispatch.json"
   printf '%s\n' 'TYPESAFE_API_KEY=test-key' > "$case_dir/home/.env"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" \
     FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
@@ -1583,6 +1590,8 @@ ROWS
     FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
   [ "$out" = 'CREW_DISPATCH: invalid config/crew-dispatch.json - unverified harness: gemini' ] \
     || fail "no-key bootstrap must preserve its former verified-harness baseline, got: $out"
+  jq '.rules[0].id = "rule_1"' "$case_dir/home/config/crew-dispatch.json" > "$case_dir/typed-dispatch.json"
+  mv "$case_dir/typed-dispatch.json" "$case_dir/home/config/crew-dispatch.json"
   printf '%s\n' 'TYPESAFE_API_KEY=test-key' > "$case_dir/home/.env"
   out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$case_dir/home" FM_ROOT_OVERRIDE="$case_dir/home" \
     FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh")
