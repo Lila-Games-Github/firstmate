@@ -1165,6 +1165,9 @@ $TASK_SECTION
 For a data-driven or tooling deliverable, the task specification must name the authoritative input and expected source counts; follow the evidence gate in the Definition of done below.
 For local validation, select tests mechanically from changed files and named nodes or symbols, and run the docs/PR check before opening a PR.
 For each visible change, compare a rendered frame with its reference against the ticket before review and retain both images and the verdict.
+Before resuming work or re-validating a ticket, find candidate PR URLs with \`gh-axi\` and run \`$FM_ROOT/bin/fm-ticket-pr-check.sh <owner/repo> <landing-branch> <ticket-ids> <pr-url> [<pr-url>...]\` for the exact ticket IDs; then compare the merged diff and evidence against every acceptance item and ask firstmate to reconcile Main's ownership record.
+A title or body mention alone, a PR merged to another branch, partial coverage of a multi-card task, and unavailable evidence do not establish delivery.
+If firstmate confirms complete prior coverage and Main ownership, stop duplicate validation and report the merged PR URL and covered ticket IDs; otherwise continue only the work whose coverage remains unproven.
 Smoke changed test or capture tooling through its real entry point before downstream tests depend on it; start phone fixtures from a real saved player state.
 $LOCAL_VALIDATION_ENTRY
 $HEALTH_MARKER
