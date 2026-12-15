@@ -5,7 +5,7 @@ tmp=$(mktemp -d)
 trap 'rm -r "$tmp"' EXIT
 mkdir -p "$tmp/home/config" "$tmp/codex" "$tmp/bin"
 cat > "$tmp/home/config/crew-dispatch.json" <<'JSON'
-{"rules":[{"when":"fixture","use":{"harness":"codex","model":"old","effort":"medium"}},{"when":"other","use":{"harness":"claude","model":"sonnet","effort":"medium"}}],"routing_exceptions":[{"id":"codex-limit","tool":"codex","tested_version":"1.0","limitation":"missing feature","recheck_condition":"tool-version-change"},{"id":"claude-limit","tool":"claude","tested_version":"1.0","limitation":"other missing feature","recheck_condition":"tool-version-change"},{"id":"unversioned","tool":"codex","tested_version":null,"limitation":"unverified behavior","recheck_condition":"tool-version-change"}]}
+{"rules":[{"when":"fixture","use":{"harness":"codex","model":"old","effort":"medium"}},{"when":"other","use":{"harness":"claude","model":"sonnet","effort":"medium"}}],"default":{"harness":"codex","model":"old"},"routing_exceptions":[{"id":"codex-limit","tool":"codex","tested_version":"1.0","limitation":"missing feature","recheck_condition":"tool-version-change"},{"id":"claude-limit","tool":"claude","tested_version":"1.0","limitation":"other missing feature","recheck_condition":"tool-version-change"},{"id":"unversioned","tool":"codex","tested_version":null,"limitation":"unverified behavior","recheck_condition":"tool-version-change"}]}
 JSON
 cat > "$tmp/codex/models_cache.json" <<'JSON'
 {"models":[{"slug":"old","supported_reasoning_levels":[{"effort":"medium"}]}]}

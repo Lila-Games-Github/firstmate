@@ -200,7 +200,7 @@ def main():
         snapshots[tool] = (snap_path, snapshot)
         active_actions = {item for item in active_actions if item[0] != tool}
         configured = {(p.get("model"), p.get("effort")) for p in ps if tool_name(p) == tool and p.get("model")}
-        for model, effort in sorted(configured):
+        for model, effort in sorted(configured, key=lambda item: (str(item[0]), str(item[1]))):
             if model not in models:
                 fact = "configured-model-deprecated" if model in source.get("deprecated_models", []) else "configured-model-absent"
                 findings.append({"tool": tool, "model": model, "fact": fact, "actionable": True})
