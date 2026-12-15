@@ -464,6 +464,8 @@
 # success line and state/<id>.meta omit them.
 # Every fresh spawn or relaunch records a new spawn_gen= incarnation token so durable
 # consumers can distinguish a replacement worker that reuses the same task id.
+# routing_spawn_gens= retains those tokens within one routing_instance_id= so
+# the routing ledger can bind farm receipts across relaunches without a task-id scan.
 # When the home session's frozen trace-context decision is enabled (see
 # docs/configuration.md and bin/fm-trace-context-lib.sh), the meta also records
 # one W3C traceparent= carrier, the same value injected into the pane as
@@ -4828,7 +4830,7 @@ preserve_relaunch_meta() {
 }
 preserve_relaunch_routing_meta() {
   awk -F= '
-    $1 ~ /^routing_/ && $1 != "routing_relaunches" && $1 != "routing_harness_history"
+    $1 ~ /^routing_/ && $1 != "routing_relaunches" && $1 != "routing_harness_history" && $1 != "routing_spawn_gens"
   ' "$RELAUNCH_META"
 }
 {
@@ -4859,11 +4861,19 @@ preserve_relaunch_routing_meta() {
     echo "routing_effort=${EFFORT:-default}"
     echo "routing_started_at=$(date +%s)"
     echo "routing_instance_id=$SPAWN_GEN"
+    echo "routing_spawn_gens=$SPAWN_GEN"
     [ -z "$ROUTING_QUOTA" ] || echo "routing_quota=$ROUTING_QUOTA"
     echo "routing_quota_reason=$ROUTING_QUOTA_REASON"
     echo "routing_relaunches=0"
   else
     preserve_relaunch_routing_meta
+    ROUTING_GENS=$(fm_meta_get "$RELAUNCH_META" routing_spawn_gens 2>/dev/null || true)
+    if [ -z "$ROUTING_GENS" ]; then
+      ROUTING_GENS=$(fm_meta_get "$RELAUNCH_META" routing_instance_id 2>/dev/null || true)
+      OLD_GEN=$(fm_meta_get "$RELAUNCH_META" spawn_gen 2>/dev/null || true)
+      [ -z "$OLD_GEN" ] || [ "$OLD_GEN" = "$ROUTING_GENS" ] || ROUTING_GENS="${ROUTING_GENS:+$ROUTING_GENS,}$OLD_GEN"
+    fi
+    echo "routing_spawn_gens=${ROUTING_GENS:+$ROUTING_GENS,}$SPAWN_GEN"
     echo "routing_relaunches=$(($(fm_meta_get "$RELAUNCH_META" routing_relaunches 2>/dev/null || echo 0) + 1))"
     ROUTING_HISTORY=$(fm_meta_get "$RELAUNCH_META" routing_harness_history 2>/dev/null || true)
     echo "routing_harness_history=${ROUTING_HISTORY:+$ROUTING_HISTORY,}$HARNESS"
