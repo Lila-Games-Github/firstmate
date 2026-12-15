@@ -244,6 +244,13 @@ test_ship_modes_generate_clean_briefs() {
       "$id: ship brief omitted the completion-driven wait contract"
     assert_grep 'An upper car waits without rebasing or rerunning tests' "$brief" \
       "$id: ship brief retests an upper car"
+    if [ "$mode" = local-only ]; then
+      assert_no_grep 'stay on your PR until it merges' "$brief" \
+        "$id: a local-only brief raises no PR to stay on"
+    else
+      assert_grep 'stay on your PR until it merges: act on every relayed PR comment immediately' "$brief" \
+        "$id: PR-mode brief omitted staying on the PR for relayed comments"
+    fi
   done
   id='brief-scout-preamble-a1'
   FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" some-proj --scout >/dev/null 2>&1; status=$?

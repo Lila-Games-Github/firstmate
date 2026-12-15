@@ -122,6 +122,11 @@
 #   check: farm-results sweep failed: <first output line>
 #                          the farm-results sweep itself could not run; surfaced
 #                          once per distinct error until a successful sweep
+#   check: pr-comment-relay: PR comments not relayed, retrying every sweep: <tasks>
+#                          the detached PR comment relay (FM_PR_COMMENT_RELAY_SECS,
+#                          10..3600, default 60) could not read or deliver;
+#                          queued once per failure episode by
+#                          bin/fm-pr-comment-relay.py, which owns the contract
 #   heartbeat              fleet-scan backstop found an unsurfaced captain-relevant
 #                          status, unless afk is active
 #   check: inactive-outcome bounded poll-loop reconciliation found a suspicious
@@ -290,6 +295,10 @@ case "$FARM_OPEN_MAX_AGE" in ''|*[!0-9]*) FARM_OPEN_MAX_AGE=300 ;; esac
 FARM_RESULTS_SECS=${FM_FARM_RESULTS_SECS:-30}
 case "$FARM_RESULTS_SECS" in ''|*[!0-9]*) FARM_RESULTS_SECS=30 ;; esac
 { [ "$FARM_RESULTS_SECS" -ge 5 ] && [ "$FARM_RESULTS_SECS" -le 600 ]; } || FARM_RESULTS_SECS=30
+# Cadence of the detached PR comment relay (bin/fm-pr-comment-relay.py).
+PR_COMMENT_RELAY_SECS=${FM_PR_COMMENT_RELAY_SECS:-60}
+case "$PR_COMMENT_RELAY_SECS" in ''|*[!0-9]*) PR_COMMENT_RELAY_SECS=60 ;; esac
+{ [ "$PR_COMMENT_RELAY_SECS" -ge 10 ] && [ "$PR_COMMENT_RELAY_SECS" -le 3600 ]; } || PR_COMMENT_RELAY_SECS=60
 # A busy pane is unconditional proof of liveness with no built-in duration bound,
 # so a hung foreground call can remain hidden even while its rendered busy
 # footer changes every poll. BUSY_TURN_MAX_SECS bounds how long any busy pane
@@ -2129,6 +2138,24 @@ reconcile_requests_detached() {
   RECONCILE_REQUEST_PID=$!
 }
 
+# New human comments on a task's recorded PR go straight to its worker
+# without a supervising turn. The sweep runs detached because it reads the
+# forge, and it queues its own durable check wake when a relay keeps failing
+# (bin/fm-pr-comment-relay.py owns the cursor, filters and failure episode).
+PR_COMMENT_RELAY_PID=
+pr_comment_relay_detached() {
+  if [ -n "$PR_COMMENT_RELAY_PID" ]; then
+    if kill -0 "$PR_COMMENT_RELAY_PID" 2>/dev/null; then
+      return 0
+    fi
+    wait "$PR_COMMENT_RELAY_PID" 2>/dev/null || triage_log "PR comment relay sweep deferred"
+    PR_COMMENT_RELAY_PID=
+  fi
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+    python3 "$SCRIPT_DIR/fm-pr-comment-relay.py" sweep </dev/null >/dev/null 2>&1 &
+  PR_COMMENT_RELAY_PID=$!
+}
+
 REMOTE_CHILD_CHECK_PID=
 remote_child_check_detached() {
   if [ -n "$REMOTE_CHILD_CHECK_PID" ]; then
@@ -2345,6 +2372,11 @@ while :; do
 
   # Answer Playbot lane helper requests well inside the requester's wait.
   lane_requests_serve_detached
+
+  if [ "$(age_of "$STATE/.last-pr-comment-relay")" -ge "$PR_COMMENT_RELAY_SECS" ]; then
+    pr_comment_relay_detached
+    touch "$STATE/.last-pr-comment-relay"
+  fi
 
   # Parent-owned secondmate pending-reply reconciliation: resolve correlated
   # parent reports, observe backend busy/idle turn completion, send one recovery

@@ -102,6 +102,7 @@ state/               runtime records and signals; gitignored
   <id>.pr-poll-registration  private transactional provenance record binding the task, canonical metadata identity, sidecar, and static poll publication
   <id>.pr-poll-retirement  private identity-bound crash-recovery receipt for one exact validated merged result; removed after its poll artifacts retire
   <id>.merge-authority  private canonical-PR-bound authority persisted after firstmate's forge merge request is accepted and consumed by a later merged poll; bin/fm-merge-authority-lib.sh owns its format and lifecycle
+  <id>.pr-comment-relay  per-task cursor of PR comments already relayed to the worker, written at PR registration and by the detached relay sweep, removed by teardown; bin/fm-pr-comment-relay.py owns its format and lifecycle
   <id>.pr-poll-merge-notified  canonical PR identity of the last merge outcome delivered for this task; bin/fm-pr-lib.sh owns the marker format and identity mechanics, while bin/fm-merge-outcome-lib.sh owns locked publication, duplicate suppression, and replacement
   branch-outcomes.jsonl .branch-outcomes-cursor .branch-outcomes-processed .<task>.branch-outcome-index .branch-outcome-index-ready  Pi supervision-branch durable outcome store, its read cursor, main's processed marker, bounded latest per-task status-coverage caches, and their recovery marker; bin/fm-branch-outcome.sh owns the formats
   branch-session/ .branch-session .branch-mirror-cursor  the branch's per-main-session conversations, the pointer to the current one, and the dialog-mirror cursor; extension-owned (docs/pi-supervision-branch.md)
@@ -126,6 +127,7 @@ state/               runtime records and signals; gitignored
   learning-candidates/ private durable incident records that survive task cleanup; bin/fm-learning-candidate.sh owns their schema, lifecycle, and bounded summary, while learning-candidate-lifecycle owns semantic capture and curation
   x-poll.error x-poll.claim-error  generated Relay and offer-claim diagnostic dedupe markers
   .startup-network.*  status, report, per-step elapsed timings, inline-print claim, and lock for the deferred startup stage that runs network checks and the inactive-outcome scan off the digest's blocking path; bin/fm-startup-network.sh
+  .pr-comment-relay.lock .pr-comment-relay-failed .last-pr-comment-relay  PR comment relay sweep lock, open failure-episode record, and watcher cadence stamp; bin/fm-pr-comment-relay.py owns the first two
   .farm-open-requests .farm-results-baseline .farm-results-delivered .farm-results-failed .last-farm-results-sweep  test-farm open-request list and result-delivery ledgers; written only by bin/fm-farm-results.py, which owns their formats
   .wake-queue        durable queued wakes retained until post-handling acknowledgement: epoch<TAB>seq<TAB>kind<TAB>key<TAB>payload
   .watcher-down      private generation-bound recovery state coupling watcher downtime, durable wake presentation, and post-handling acknowledgement; never touch

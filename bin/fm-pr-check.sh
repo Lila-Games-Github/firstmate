@@ -162,6 +162,12 @@ else
   echo "error: could not publish PR poll" >&2
   exit 1
 fi
+# Start relaying this PR's human comments to the worker from now on
+# (bin/fm-pr-comment-relay.py owns the cursor and the relay).
+if [ "$PROVIDER" = github ]; then
+  FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" python3 "$SCRIPT_DIR/fm-pr-comment-relay.py" register "$ID" "$URL" \
+    || printf 'pr-comment-relay: cursor not registered; the relay will baseline this PR on first sight\n' >&2
+fi
 # The contribution observer uses the same authenticated check mechanism and
 # owns verdict freshness, required actors and external feedback separately from
 # the exact merged-state poll. Registration is local and performs no forge read.

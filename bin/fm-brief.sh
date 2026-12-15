@@ -1019,6 +1019,14 @@ After a rebase removes or renames scripts, call \`reset_engine_workspace_cache\`
 Before farm certification, run the affected tests locally on the exact head you will submit; if the engine remains unavailable, submit the affected tests as a focused farm request first, record the engine blocker and selected tests, and require that request to pass on the same head.
 $LANE_DOD_OVERRIDE"
 fi
+# The PR comment relay (bin/fm-pr-comment-relay.py) delivers review comments to
+# the worker that raised the PR, so a PR-mode worker stays on it until merge.
+case "$MODE" in
+  no-mistakes|direct-PR)
+    DOD="$DOD
+After reporting done, stay on your PR until it merges: act on every relayed PR comment immediately, then reply on the PR with the marker line the relayed message names."
+    ;;
+esac
 
 # A lane brief must need no dispatch-time restatement of its delivery mode: the
 # incident this guards is a lane that ran the no-mistakes pipeline on a local-only
