@@ -165,6 +165,35 @@ def artifacts(number, task, verdict):
         require(item.get('side', 'RIGHT') == 'RIGHT', 'inline comment side must be RIGHT')
     return body, comments
 
+def validate_review_record(c, number, head, verdict, record):
+    require(isinstance(record, dict), 'review record must be an object')
+    required = ('repository', 'pr', 'reviewedHead', 'reviewedBase', 'mergeBase', 'verdict', 'findings', 'evidenceRequirements')
+    require(all(field in record for field in required), 'review record missing required identity, findings, or evidence field')
+    require(isinstance(record['repository'], str) and record['repository'].casefold() == c['repository'].casefold() and record['pr'] == number and record['reviewedHead'] == head and record['verdict'] == verdict, 'review record identity or verdict differs from this PR head')
+    require(all(isinstance(record[field], str) and SHA.fullmatch(record[field]) for field in ('reviewedHead', 'reviewedBase', 'mergeBase')), 'review record base and merge-base must be full SHAs')
+    require(isinstance(record['evidenceRequirements'], list) and all(isinstance(item, str) and item.strip() for item in record['evidenceRequirements']), 'review record evidence requirements must be text entries')
+    require(isinstance(record['findings'], list), 'review record findings must be an array')
+    ids = set()
+    for finding in record['findings']:
+        require(isinstance(finding, dict) and isinstance(finding.get('id'), str) and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{0,79}', finding['id']) and isinstance(finding.get('summary'), str) and finding['summary'].strip(), 'review record finding needs a stable id and summary')
+        require(finding['id'] not in ids, 'review record finding ids must be unique')
+        ids.add(finding['id'])
+        require(isinstance(finding.get('evidenceRequirements'), list) and all(isinstance(item, str) and item.strip() for item in finding['evidenceRequirements']), 'review record finding evidence requirements must be text entries')
+    stored = dict(record)
+    stored['repository'] = c['repository'].lower()
+    return stored
+
+def review_record(c, number, task, head, verdict):
+    path = DATA / task / f'pr-{number}-review.json'
+    return validate_review_record(c, number, head, verdict, read_json(path))
+
+def record_complete(c, number, head, rec):
+    try:
+        validate_review_record(c, number, head, rec['verdict'], rec['review'])
+        return True
+    except (Refusal, KeyError):
+        return False
+
 def task_terminal(task):
     path = STATE / f'{task}.status'
     if not path.is_file():
@@ -256,12 +285,16 @@ def post(c, args):
         hold_file = STATE / 'pr-review-hold.txt'
         require(not rec.get('hold') and not (hold_file.exists() and str(args.pr) in hold_file.read_text().split()), 'review is held')
         if rec.get('state') == 'posted':
-            require(rec.get('github_review_id') and rec.get('notice_id'), 'posted record lacks publication receipts')
+            require(rec.get('github_review_id') and rec.get('notice_id') and record_complete(c, args.pr, args.head, rec), 'posted record lacks complete review identity or publication receipts')
             print(f'posted: review {rec["github_review_id"]}, notice {rec["notice_id"]} (already complete)')
             return
         if not rec.get('github_review_id') and not rec.get('github_attempted'):
             artifacts(args.pr, args.task, args.verdict)
             require(completed(args.task), 'review task has no durable done status')
+        if not rec.get('github_review_id'):
+            metadata = review_record(c, args.pr, args.task, args.head, args.verdict)
+            rec['review'] = metadata
+        require(record_complete(c, args.pr, args.head, rec), 'review record is incomplete')
         rec.update({'task': args.task, 'verdict': args.verdict, 'state': 'finished-not-posted'})
         value['records'][k] = rec
         save(value)
@@ -347,15 +380,19 @@ def check(c):
             if str(number) in held or rec and rec.get('hold'):
                 continue
             if rec and rec.get('state') == 'posted':
-                if rec.get('github_review_id') and rec.get('notice_id'):
+                if rec.get('github_review_id') and rec.get('notice_id') and record_complete(c, number, head, rec):
                     continue
-                wake.append(f'{number}@{head[:9]} publication receipt missing')
+                wake.append(f'{number}@{head[:9]} review identity or publication receipt missing')
                 continue
             if rec and rec.get('task'):
                 if rec.get('state') == 'baseline':
                     continue
                 try:
                     ready = bool(rec.get('verdict')) and completed(rec['task']) and bool(artifacts(number, rec['task'], rec['verdict']))
+                    if ready:
+                        metadata = review_record(c, number, rec['task'], head, rec['verdict'])
+                        rec['review'] = metadata
+                        changed = True
                 except Refusal:
                     ready = False
                 if ready:

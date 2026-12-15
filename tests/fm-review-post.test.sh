@@ -15,6 +15,8 @@ with tempfile.TemporaryDirectory() as d:
     (home / 'data' / 'review-a').mkdir(parents=True)
     (home / 'data' / 'review-a' / 'pr-7-post.md').write_text('One problem.\n')
     (home / 'data' / 'review-a' / 'pr-7-inline.json').write_text(json.dumps([{'path':'x.py','line':4,'body':'Problem here'}]))
+    record7={'repository':'example/repo','pr':7,'reviewedHead':sha,'reviewedBase':'c'*40,'mergeBase':'d'*40,'verdict':'BLOCK','findings':[{'id':'F-1','summary':'Problem here','evidenceRequirements':['Failing regression proof']}],'evidenceRequirements':['Exact head test receipt'],'futureField':'allowed'}
+    (home / 'data' / 'review-a' / 'pr-7-review.json').write_text(json.dumps(record7))
     (home / 'state' / 'review-a.status').write_text('done: review completed\n')
     config = {'repository':'example/repo','base':'development','project':'proj','channel':'chan','authors':{'alice':{'type':'agent','id':'agent-1','label':'AliceBot'}}}
     (home / 'config' / 'review-post.json').write_text(json.dumps(config))
@@ -96,6 +98,14 @@ else:
     w=json.loads(world.read_text()); assert w['gh_writes']==1 and w['notice_writes']==1
     rec=next(iter(json.loads((home/'data/review-post/ledger.json').read_text())['records'].values()))
     assert rec['state']=='posted' and rec['github_review_id']==1 and rec['notice_id']=='1'
+    assert rec['review']['reviewedBase']=='c'*40 and rec['review']['mergeBase']=='d'*40 and rec['review']['findings'][0]['id']=='F-1' and rec['review']['futureField']=='allowed'
+    ledger_path=home/'data/review-post/ledger.json'
+    saved=ledger_path.read_text()
+    incomplete=json.loads(saved); next(iter(incomplete['records'].values()))['review'].pop('mergeBase')
+    ledger_path.write_text(json.dumps(incomplete))
+    assert 'review identity or publication receipt missing' in good('check').stdout
+    bad(*args,contains='complete review identity')
+    ledger_path.write_text(saved)
     w['prs'][0]['head']=other; world.write_text(json.dumps(w))
     assert '7@bbbbbbbbb unreviewed' in good('check').stdout
     reset(); good(*args,extra={'FAIL_GH_AFTER':'1'}); w=json.loads(world.read_text()); assert (w['gh_writes'],w['notice_writes'])==(1,1)
@@ -107,6 +117,15 @@ else:
     w=json.loads(world.read_text()); assert (w['gh_writes'],w['notice_writes'])==(1,1)
     reset()
     good('track','7','review-a',sha,'BLOCK')
+    record_path=home/'data/review-a/pr-7-review.json'
+    saved_record=record_path.read_text()
+    missing=json.loads(saved_record); missing.pop('mergeBase')
+    record_path.write_text(json.dumps(missing))
+    assert 'review artifacts or verdict invalid' in good('check').stdout
+    duplicate=json.loads(saved_record); duplicate['findings'].append(dict(duplicate['findings'][0]))
+    record_path.write_text(json.dumps(duplicate))
+    assert 'review artifacts or verdict invalid' in good('check').stdout
+    record_path.write_text(saved_record)
     out=good('check').stdout; assert 'finished-not-posted' in out and 'source_open=7' not in out
     (home/'state/review-a.status').write_text('failed: scout failed\n')
     out=good('check').stdout; assert 'unreviewed (review task failed)' in out and 'finished-not-posted' not in out
@@ -135,6 +154,8 @@ else:
     reg=subprocess.run([str(root/'bin/fm-check-register.sh'),'legacy-review'],env=env,text=True,capture_output=True)
     assert reg.returncode==0,reg.stderr
     (home/'data/review-a/pr-8-post.md').write_text('Another problem.\n')
+    record8={**record7,'pr':8,'reviewedHead':other,'findings':[{'id':'F-2','summary':'Second problem','evidenceRequirements':['Second proof']}]}
+    (home/'data/review-a/pr-8-review.json').write_text(json.dumps(record8))
     w=json.loads(world.read_text()); w['prs'].append({'number':8,'head':other,'author':'alice','base':'development','state':'open'}); world.write_text(json.dumps(w))
     legacy=t/'legacy.txt'; legacy.write_text(f'7 {sha} REVIEWING review-a 2026-12-15\n8 {other} BLOCK review-a 2026-12-15\n')
     out=good('arm','--legacy-ledger',str(legacy),'--legacy-check','legacy-review').stdout
@@ -154,5 +175,5 @@ else:
     config['authors']['Alice']={'type':'agent','id':'agent-2','label':'Other'}
     (home/'config/review-post.json').write_text(json.dumps(config))
     bad('check',contains='ambiguous author mappings')
-    print('fixture: verdict, links, stale head, author, independent receipts, uncertain notice, resume, concurrency, completion, hold, bad config passed')
+    print('fixture: verdict, links, stale head, author, independent receipts, uncertain notice, resume, concurrency, completion, review identity and findings, hold, bad config passed')
 PY

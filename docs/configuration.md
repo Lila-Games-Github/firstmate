@@ -1607,7 +1607,13 @@ The configuration is gitignored and belongs to the operating home selected by `F
 There is no default recipient; an unmapped author blocks posting.
 The script header and `--help` own exact command syntax.
 Use `track` once per PR head and review task, with its required verdict; batched tasks use one call per head.
-A tracked head becomes finished-not-posted only after the task status has a final `done:` event and its per-PR post artifact and optional inline comments validate.
+The review task writes `data/<task>/pr-<number>-review.json` beside its post artifact before completion.
+The required fields are canonical `repository`, numeric `pr`, full SHA `reviewedHead`, full SHA `reviewedBase` for the reviewed base tip, full SHA `mergeBase` for the reviewed diff, `verdict`, `findings`, and `evidenceRequirements`.
+Each outstanding finding is an object with a stable `id`, nonempty `summary`, and an `evidenceRequirements` array of nonempty strings; the top-level evidence requirements array covers the review as a whole.
+A CLEAN review may use empty findings and evidence arrays.
+Additional fields are accepted and retained with the complete review record in the ledger; publication receipts remain separate so later reviews can identify the exact prior basis.
+A tracked head becomes finished-not-posted only after the task status has a final `done:` event and its per-PR post artifact, optional inline comments, and structured review record validate.
+A legacy row lacking any required identity or findings field never qualifies a head for equivalence to a completed review.
 A failed or held task is not publishable, and a new PR head is a new record.
 Posting is a separate explicit firstmate decision and requires the same completion evidence.
 The private ledger in `data/review-post/ledger.json` holds independent GitHub review and Playbot notice receipts keyed by repository, PR number, and full reviewed head.
