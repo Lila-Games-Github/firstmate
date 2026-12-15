@@ -4133,7 +4133,7 @@ async function mcpServersInvoke(operation, payload) {
       detectedMcpServerChannelPrefix = prefix;
       return result;
     } catch (error) {
-      if (!/No handler registered/i.test(error instanceof Error ? error.message : String(error))) throw error;
+      if (!isMissingIpcChannel(error instanceof Error ? error.message : String(error))) throw error;
       lastError = error;
     }
   }
@@ -4218,8 +4218,8 @@ async function engineReadiness(project, workspace) {
       // A channel Playbot no longer registers, a call that did not answer, and
       // an unreachable bridge are three different faults, so they never share
       // one status.
-      classifyEngineContract(contract, /No handler registered/i.test(message) ? "channel-missing" : "call-failed",
-        /No handler registered/i.test(message)
+      classifyEngineContract(contract, isMissingIpcChannel(message) ? "channel-missing" : "call-failed",
+        isMissingIpcChannel(message)
           ? `Playbot does not register ${ENGINE_IPC_CHANNEL}, so the engine snapshot contract this tool reads is gone.`
           : `${ENGINE_IPC_CHANNEL} did not answer for ${root.path} (${message}), so its contract could not be classified.`);
       errors.push({ source: root.path, message });
@@ -4330,7 +4330,7 @@ async function chatCreationApi() {
       throw new Error(`Playbot did not reject the ${channel} computer-scoped capability probe with a known schema; refusing to guess`);
     }
   }
-  if (/No handler registered/i.test(outcome.message ?? "")) {
+  if (isMissingIpcChannel(outcome.message ?? "")) {
     channel = "threads:launchTask";
     outcome = await probe(channel);
     if (!outcome || outcome.accepted !== false) throw new Error(`Playbot accepted the ${channel} capability probe; refusing to guess the chat-creation API`);
@@ -4347,7 +4347,7 @@ async function chatCreationApi() {
   const modeIssue = Array.isArray(issues) && issues.some((issue) =>
     JSON.stringify(issue?.path) === JSON.stringify(["destination", "workspace", "mode"])
     && JSON.stringify(issue?.values) === JSON.stringify(["open", "from", "copy"]));
-  if (/No handler registered/i.test(message)) {
+  if (isMissingIpcChannel(message)) {
     detectedChatApi = "openThread";
   } else if (modeIssue || (/\bmode\b/i.test(message) && /open.*from.*copy/i.test(message) && !workspaceIssue("strategy"))) {
     detectedChatApi = channel === "threads:launchTask" ? "launchTask" : "launch";
@@ -4829,7 +4829,7 @@ async function sendMessage(row, text, force = false) {
   try {
     response = await playbotInvoke("threads:send", { threadId: row.thread_id, text: value });
   } catch (error) {
-    if (!/No handler registered for ['"]threads:send['"]/.test(String(error))) throw error;
+    if (!isMissingIpcChannel(String(error), "threads:send")) throw error;
     if (await chatCreationApi() !== "launchTask") throw new Error(`${error instanceof Error ? error.message : String(error)}; replacement schema is unconfirmed, refusing to guess`);
     currentApi = "launchTask";
     response = await playbotInvoke("threads:sendMessage", { threadId: row.thread_id, text: value, steerIfRunning: false });
@@ -4965,12 +4965,22 @@ function playbotVersionLabel(version) {
 
 // A renamed or removed channel is the exact upgrade failure this surface has to
 // survive, and Playbot reports it as a distinct missing-handler rejection.
+// Playbot reports an unregistered IPC channel as "No handler registered for
+// '<channel>'" (older Electron) or "Unknown IPC channel: <channel>" (Playbot
+// from mid-December 2026). Both mean the channel is missing, never a call failure.
+function isMissingIpcChannel(message, channel) {
+  const text = String(message ?? "");
+  if (channel === undefined) return /No handler registered|Unknown IPC channel/i.test(text);
+  const name = channel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`No handler registered for ['"]${name}['"]|Unknown IPC channel:? ['"]?${name}(?![\\w:])`).test(text);
+}
+
 async function cardInvoke(channel, payload) {
   try {
     return await playbotInvoke(channel, payload);
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    if (/No handler registered/i.test(message)) {
+    if (isMissingIpcChannel(message)) {
       throw new Error(`${playbotVersionLabel(await playbotVersion())} does not register the '${channel}' channel this tool needs. `
         + `The 'threads:getSnapshot' read is verified against Playbot ${SNAPSHOT_VERIFIED_PLAYBOT_VERSIONS} internal IPC, and the card-answer, recall, and steer channels against Playbot ${VERIFIED_PLAYBOT_VERSIONS}. `
         + "Answer or clear the card in the Playbot window and re-verify the channel names against the installed Playbot before using this tool again.");
@@ -8189,7 +8199,7 @@ async function handleTool(name, args = {}, callerMode = "mcp") {
     try {
       await playbotInvoke("threads:archiveThread", { threadId: thread.thread_id, nextActiveThreadId: null });
     } catch (error) {
-      if (!/No handler registered for ['"]threads:archiveThread['"]/.test(String(error))) throw error;
+      if (!isMissingIpcChannel(String(error), "threads:archiveThread")) throw error;
       if (await chatCreationApi() !== "launchTask") throw new Error("Playbot has no threads:archiveThread handler and its replacement schema is unconfirmed; refusing to guess");
       await playbotInvoke("threads:archive", { threadId: thread.thread_id });
     }
