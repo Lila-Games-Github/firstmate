@@ -2769,9 +2769,10 @@ test_retained_row_artifacts_survive_captain_answers() {
     FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-merge-local.sh" "$local_id" --receipt "$home/local.receipt" \
     > "$home/local-merge.out" 2> "$home/local-merge.err" \
     || fail "approved local merge failed: $(cat "$home/local-merge.err")"
-  run_teardown "$home" "$local_id" > "$home/local-teardown.out" \
-    2> "$home/local-teardown.err" \
-    || fail "released local cleanup failed: $(cat "$home/local-teardown.err")"
+  assert_absent "$home/state/$local_id.meta" \
+    "released local copy remained after its approved merge"
+  assert_grep "$local_id" "$home/data/merge-returns.jsonl" \
+    "released local merge did not record its guarded return"
 
   released_id=sample-released-report
   released_pr=https://github.com/sample/sample/pull/24
@@ -3820,11 +3821,10 @@ test_released_merge_passes_the_entrypoint_and_lands() {
     "the approved merge remained captain-held after its release"
   run_pr_merge "$home" "$id" "$pr" > "$home/merge.out" 2> "$home/merge.err" \
     || fail "the released merge was refused: $(cat "$home/merge.err")"
-  PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
-    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    FM_CONFIG_OVERRIDE="$home/config" "$TEARDOWN" "$id" --force \
-    > "$home/teardown.out" 2> "$home/teardown.err" \
-    || fail "the released merge cleanup failed: $(cat "$home/teardown.err")"
+  assert_absent "$home/state/$id.meta" \
+    "released PR copy remained after its approved merge"
+  assert_grep "$id" "$home/data/merge-returns.jsonl" \
+    "released PR merge did not record its guarded return"
   json=$(run_bearings "$home") || fail "Bearings failed after the released merge lifecycle"
   printf '%s' "$json" | jq -e --arg id "$id" --arg pr "$pr" \
     '.landed | any(.id == $id and .artifact == $pr)' >/dev/null \
