@@ -245,10 +245,10 @@ test_ship_modes_generate_clean_briefs() {
     assert_grep 'An upper car waits without rebasing or rerunning tests' "$brief" \
       "$id: ship brief retests an upper car"
     if [ "$mode" = local-only ]; then
-      assert_no_grep 'stay on your PR until it merges' "$brief" \
+      assert_no_grep 'relayed PR comment' "$brief" \
         "$id: a local-only brief raises no PR to stay on"
     else
-      assert_grep 'stay on your PR until it merges: act on every relayed PR comment immediately' "$brief" \
+      assert_grep 'keep this session open until your PR merges, and when a relayed PR comment arrives, stay on your PR and act on it immediately' "$brief" \
         "$id: PR-mode brief omitted staying on the PR for relayed comments"
     fi
   done

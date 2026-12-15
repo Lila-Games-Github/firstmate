@@ -19,13 +19,17 @@ home relays only its own tasks.
 Items. For each PR the sweep reads its state, then the conversation comments
 (issues/<n>/comments), review summaries (pulls/<n>/reviews) and inline review
 comments (pulls/<n>/comments) through `gh api`. An item is relayed when it is
-new and written by a human. Skipped, and recorded as seen, are: authors whose
-type is Bot or whose login ends in [bot]; pending or empty-bodied reviews (their
-inline comments arrive as separate items); any body containing REPLY_MARKER,
+new and written by a human with standing on the repository. Skipped, and
+recorded as seen, are: authors whose type is Bot or whose login ends in [bot];
+authors whose author_association is not OWNER, MEMBER or COLLABORATOR;
+pending or empty-bodied reviews (their inline comments arrive as separate
+items); any body containing REPLY_MARKER,
 which workers put in their own PR replies; and any body that equals, after
 whitespace folding, a review this home posted from data/*/pr-<n>-post.md or an
 inline body in data/*/pr-<n>-inline.json, either whole or after its first line,
-because posting may rewrite only the header line. Author login cannot separate these,
+because posting may rewrite only the header line; a review whose first line
+follows this home's header convention (OWN_HEADER_RE); and an inline comment
+whose parent review is one of those. Author login cannot separate these,
 because this home, its workers and the product owner may all post as one
 account.
 
@@ -38,7 +42,11 @@ now and reply on the PR. Exit 0 or 3 from fm-send counts as delivered; any
 other result leaves the item unseen so the next sweep retries it.
 
 Cursor. state/<id>.pr-comment-relay holds fm-pr-comment-relay.v1 JSON: task,
-url, seen item ids, and final (null, MERGED or CLOSED). Seen ids rather than a
+url, seen item ids, final (null, MERGED or CLOSED), and the PR's updated_at and
+the epoch of the last full read (read_at). An open PR whose updated_at has not
+moved skips its three list reads until FM_PR_COMMENT_RELAY_FULL_SECS (default
+600, 0..86400) have passed since read_at, so each open PR costs one forge read
+per sweep in the common case. Seen ids rather than a
 timestamp, because a pending review's inline comments keep their draft time
 when submitted. `register`, called by bin/fm-pr-check.sh, writes a cursor for
 a newly recorded PR so every comment from then on is relayed. A PR first seen
@@ -59,7 +67,7 @@ prints one JSON line per task plus a totals line. `inspect` classifies one PR
 URL against an empty cursor, read-only, with no task needed.
 
 Environment: FM_HOME (required), FM_STATE_OVERRIDE, FM_DATA_OVERRIDE,
-FM_PR_COMMENT_RELAY_GH (gh binary), FM_PR_COMMENT_RELAY_SEND_BIN (fm-send
+FM_PR_COMMENT_RELAY_GH (gh binary), FM_PR_COMMENT_RELAY_FULL_SECS, FM_PR_COMMENT_RELAY_SEND_BIN (fm-send
 replacement, tests only), FM_PR_COMMENT_RELAY_TIMEOUT (seconds per gh call,
 default 20, 1..120), FM_PR_COMMENT_RELAY_MAX_BODY (characters, default 6000).
 """
@@ -72,6 +80,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 SCHEMA = "fm-pr-comment-relay.v1"
 REPLY_MARKER = "<!-- firstmate-pr-reply -->"
@@ -79,6 +88,11 @@ TASK_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 URL_RE = re.compile(
     r"^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})/"
     r"([A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})$")
+# This home's review header convention: "Review at head <sha>: VERDICT" or
+# "Re-review at <sha>: ..." on the first line of a posted review.
+OWN_HEADER_RE = re.compile(r"^(?:Re-review|Review)\b[^\n]{0,120}?\b[0-9a-f]{7,40}\b")
+# Only people with standing on the repository may steer a worker.
+TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 ITEM_RE = re.compile(r"^(comment|review|inline)-[0-9]{1,20}$")
 CODE = Path(__file__).resolve().parent
 
@@ -174,9 +188,10 @@ def pr_state(owner, repo, number):
     if len(pages) != 1 or not isinstance(pages[0], dict):
         raise ForgeError("gh api pulls/%d: unexpected shape" % number)
     pr = pages[0]
+    updated = pr.get("updated_at") if isinstance(pr.get("updated_at"), str) else None
     if pr.get("merged") or pr.get("merged_at"):
-        return "MERGED"
-    return "CLOSED" if pr.get("state") == "closed" else "OPEN"
+        return "MERGED", updated
+    return ("CLOSED" if pr.get("state") == "closed" else "OPEN"), updated
 
 
 def own_bodies(data_dir, number):
@@ -214,7 +229,7 @@ def read_items(owner, repo, number):
     return items
 
 
-def classify(kind, row, own):
+def classify(kind, row, own, own_reviews=frozenset()):
     """(item_id, skip_reason or None) for one forge row; item_id None when unusable."""
     if not isinstance(row, dict) or not isinstance(row.get("id"), int) or isinstance(row.get("id"), bool):
         return None, "malformed"
@@ -224,6 +239,8 @@ def classify(kind, row, own):
     body = row.get("body") if isinstance(row.get("body"), str) else ""
     if user.get("type") == "Bot" or login.endswith("[bot]"):
         return item, "bot"
+    if row.get("author_association") not in TRUSTED:
+        return item, "not-collaborator"
     if kind == "review" and row.get("state") == "PENDING":
         return item, "pending"
     if not body.strip():
@@ -232,7 +249,25 @@ def classify(kind, row, own):
         return item, "worker-reply"
     if fold_keys(body) & own:
         return item, "own-review"
+    if kind == "review" and OWN_HEADER_RE.match(body.lstrip()):
+        return item, "own-review"
+    if kind == "inline" and row.get("pull_request_review_id") in own_reviews:
+        return item, "own-review"
     return item, None
+
+
+def classify_all(rows, own):
+    """[(kind, row, item, reason)]; an inline comment inherits its parent review's own verdict."""
+    own_reviews, out = set(), []
+    for kind, row in rows:
+        if kind == "review":
+            item, reason = classify(kind, row, own)
+            if reason == "own-review":
+                own_reviews.add(row["id"])
+    for kind, row in rows:
+        item, reason = classify(kind, row, own, own_reviews)
+        out.append((kind, row, item, reason))
+    return out
 
 
 def message(url, kind, row):
@@ -299,7 +334,9 @@ def load_cursor(path, task):
     if (not isinstance(data, dict) or data.get("schema") != SCHEMA or data.get("task") != task
             or not parse_url(data.get("url")) or not isinstance(data.get("seen"), list)
             or not all(isinstance(s, str) and ITEM_RE.match(s) for s in data["seen"])
-            or data.get("final") not in (None, "MERGED", "CLOSED")):
+            or data.get("final") not in (None, "MERGED", "CLOSED")
+            or not isinstance(data.get("updated_at", ""), (str, type(None)))
+            or not isinstance(data.get("read_at", 0), int) or isinstance(data.get("read_at", 0), bool)):
         return None, "cursor failed validation"
     return data, None
 
@@ -336,7 +373,17 @@ def relay_task(state, data_dir, task, url, dry):
         report["state"] = cursor["final"]
         return report
     try:
-        state_now = pr_state(owner, repo, number)
+        state_now, updated = pr_state(owner, repo, number)
+        # The PR's own update time moves with every new comment or review, so
+        # an unchanged PR skips the three list reads; a full read still runs at
+        # least every FM_PR_COMMENT_RELAY_FULL_SECS as a backstop.
+        now = int(time.time())
+        full_every = bounded("FM_PR_COMMENT_RELAY_FULL_SECS", 600, 0, 86400)
+        if (not baseline and state_now == "OPEN" and updated and updated == cursor.get("updated_at")
+                and now - cursor.get("read_at", 0) < full_every):
+            report["state"] = state_now
+            report["unchanged"] = True
+            return report
         rows = read_items(owner, repo, number)
     except ForgeError as exc:
         report["error"] = str(exc)
@@ -346,8 +393,7 @@ def relay_task(state, data_dir, task, url, dry):
     own = own_bodies(data_dir, number)
     seen = set(cursor["seen"])
     fresh = []
-    for kind, row in rows:
-        item, reason = classify(kind, row, own)
+    for kind, row, item, reason in classify_all(rows, own):
         if item is None:
             report["skipped"]["malformed"] = report["skipped"].get("malformed", 0) + 1
             continue
@@ -375,6 +421,10 @@ def relay_task(state, data_dir, task, url, dry):
         # Persist after every delivery so a crash never resends an accepted item.
         cursor["seen"] = sorted(seen)
         save_cursor(path, cursor)
+    if not report["error"]:
+        # Only a clean pass may gate the next sweep; a failed one must re-read.
+        cursor["updated_at"] = updated
+        cursor["read_at"] = now
     if state_now != "OPEN" and not report["error"]:
         # A final read still relays what it found first; afterwards the PR is never read again.
         cursor["final"] = state_now
@@ -460,7 +510,7 @@ def inspect(data_dir, url):
         return 2
     owner, repo, number = parsed
     try:
-        state_now = pr_state(owner, repo, number)
+        state_now, _ = pr_state(owner, repo, number)
         rows = read_items(owner, repo, number)
     except ForgeError as exc:
         print("fm-pr-comment-relay: %s" % exc, file=sys.stderr)
@@ -468,9 +518,8 @@ def inspect(data_dir, url):
     own = own_bodies(data_dir, number)
     counts = {"comment": 0, "review": 0, "inline": 0}
     relay, skipped = 0, {}
-    for kind, row in rows:
+    for kind, row, _, reason in classify_all(rows, own):
         counts[kind] += 1
-        _, reason = classify(kind, row, own)
         if reason:
             skipped[reason] = skipped.get(reason, 0) + 1
         else:

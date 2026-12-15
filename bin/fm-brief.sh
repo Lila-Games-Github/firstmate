@@ -1024,7 +1024,7 @@ fi
 case "$MODE" in
   no-mistakes|direct-PR)
     DOD="$DOD
-After reporting done, stay on your PR until it merges: act on every relayed PR comment immediately, then reply on the PR with the marker line the relayed message names."
+Reporting done ends your build work, not your watch: keep this session open until your PR merges, and when a relayed PR comment arrives, stay on your PR and act on it immediately, then reply on the PR with the marker line the relayed message names."
     ;;
 esac
 

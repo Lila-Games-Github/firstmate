@@ -69,7 +69,7 @@ case "${0##*/}" in
   fm-worker-doorbell.test.sh) key=doorbell; count=5 ;;
   fm-lane-send.test.sh) key=lane-send; count=6 ;;
   fm-farm-results.test.sh) key=farm-results; count=9 ;;
-  fm-pr-comment-relay.test.sh) key=pr-comment-relay; count=8 ;;
+  fm-pr-comment-relay.test.sh) key=pr-comment-relay; count=10 ;;
   fm-pr-wait.test.sh) key=pr-wait; count=1 ;;
   fm-fix-stage.test.sh) key=fix-stage; count=10 ;;
   fm-request-intake.test.sh) key=request-intake; count=6 ;;

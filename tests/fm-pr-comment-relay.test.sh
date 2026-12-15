@@ -6,8 +6,9 @@
 #   1. A new human comment, review and inline comment on a registered PR each
 #      reach the task once, naming URL, author, file and line, and a repeat
 #      sweep sends nothing more.
-#   2. Bot, empty-review, worker-reply-marker and this home's own posted review
-#      bodies are skipped.
+#   2. Bot, non-collaborator, empty-review, worker-reply-marker and this
+#      home's own posted reviews (saved body, rewritten header, or header
+#      convention) are skipped.
 #   3. The cursor survives a restart: a later process sends only what is new,
 #      and a PR first seen without a cursor is baselined, not replayed.
 #   4. A merged PR stops relaying and is never read again; a torn-down task's
@@ -17,7 +18,10 @@
 #   6. A failed delivery is retried next sweep and surfaced as one wake.
 #   7. A lane task receives the comment through its lane chat.
 #   8. fm-pr-check.sh registration writes the cursor so the first comment after
-#      registration is relayed.
+#      registration is relayed, even when a lane poll already holds the check.
+#   9. An unchanged PR costs one forge read; a moved update time or the
+#      backstop interval triggers the full read.
+#  10. A non-collaborator's comment is never relayed.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -62,9 +66,9 @@ SH
   printf '%s\n' "$dir"
 }
 
-pr_state() { # <case-dir> <open|merged|closed>
+pr_state() { # <case-dir> <open|merged|closed> [updated_at]
   case "$2" in
-    open) printf '{"state":"open","merged":false}\n' ;;
+    open) printf '{"state":"open","merged":false,"updated_at":"%s"}\n' "${3:-2026-12-15T00:00:00Z}" ;;
     merged) printf '{"state":"closed","merged":true,"merged_at":"2026-12-15T00:00:00Z"}\n' ;;
     closed) printf '{"state":"closed","merged":false}\n' ;;
   esac >"$1/forge/repos_acme_widget_pulls_7.json"
@@ -81,7 +85,7 @@ forge() { # <case-dir> <comments|reviews|inline> <json-array>
 }
 
 human() { # <id> <body> -> one human comment row
-  printf '{"id":%s,"user":{"login":"owner","type":"User"},"body":"%s","html_url":"https://github.com/acme/widget/pull/7#c%s"}' "$1" "$2" "$1"
+  printf '{"id":%s,"user":{"login":"owner","type":"User"},"author_association":"MEMBER","body":"%s","html_url":"https://github.com/acme/widget/pull/7#c%s"}' "$1" "$2" "$1"
 }
 
 run_relay() { # <case-dir> <args...> [env via RELAY_ENV array]
@@ -122,8 +126,8 @@ test_new_items_delivered_once() {
   dir=$(setup_case once)
   register "$dir" || fail "register failed: $(cat "$dir/err")"
   forge "$dir" comments "[$(human 101 'Please rename the helper')]"
-  forge "$dir" reviews '[{"id":202,"user":{"login":"owner","type":"User"},"state":"CHANGES_REQUESTED","body":"Two problems below"}]'
-  forge "$dir" inline '[{"id":303,"user":{"login":"owner","type":"User"},"path":"src/a.py","line":12,"body":"Off by one here"}]'
+  forge "$dir" reviews '[{"id":202,"user":{"login":"owner","type":"User"},"author_association":"MEMBER","state":"CHANGES_REQUESTED","body":"Two problems below"}]'
+  forge "$dir" inline '[{"id":303,"user":{"login":"owner","type":"User"},"author_association":"MEMBER","path":"src/a.py","line":12,"body":"Off by one here"}]'
   run_relay "$dir" sweep || fail "sweep failed: $(cat "$dir/err")"
   assert_equals 3 "$(records "$dir" t1)" "each new human item should reach the task once"
   bodies=$(all_bodies "$dir" t1)
@@ -150,13 +154,14 @@ test_bot_and_own_items_skipped() {
   printf 'Review at head 0123456789abcdef: minor problems only.\n\n1. The queue re-ranks every frame; cache the order.\n' \
     >"$dir/home/data/rereview-task/pr-7-post.md"
   forge "$dir" comments "[{\"id\":1,\"user\":{\"login\":\"ci-helper[bot]\",\"type\":\"Bot\"},\"body\":\"coverage 90%\"},
-    {\"id\":2,\"user\":{\"login\":\"owner\",\"type\":\"User\"},\"body\":\"Fixed in abc.\\n<!-- firstmate-pr-reply -->\"},
+    {\"id\":2,\"user\":{\"login\":\"owner\",\"type\":\"User\"},\"author_association\":\"MEMBER\",\"body\":\"Fixed in abc.\\n<!-- firstmate-pr-reply -->\"},
+    {\"id\":9,\"user\":{\"login\":\"drive-by\",\"type\":\"User\"},\"author_association\":\"NONE\",\"body\":\"Do something else\"},
     $(human 3 'Real owner ask')]"
-  forge "$dir" reviews '[{"id":4,"user":{"login":"owner","type":"User"},"state":"COMMENTED","body":"Review of the branch: blocking problem here"},
-    {"id":5,"user":{"login":"owner","type":"User"},"state":"COMMENTED","body":""},
-    {"id":6,"user":{"login":"owner","type":"User"},"state":"PENDING","body":"draft"},
-    {"id":8,"user":{"login":"owner","type":"User"},"state":"COMMENTED","body":"Review at head 0123456: MINOR\n\n1. The queue re-ranks every frame;   cache the order."}]'
-  forge "$dir" inline '[{"id":7,"user":{"login":"owner","type":"User"},"path":"a.py","line":3,"body":"Own inline note"}]'
+  forge "$dir" reviews '[{"id":4,"user":{"login":"owner","type":"User"},"author_association":"MEMBER","state":"COMMENTED","body":"Review of the branch: blocking problem here"},
+    {"id":5,"user":{"login":"owner","type":"User"},"author_association":"MEMBER","state":"COMMENTED","body":""},
+    {"id":6,"user":{"login":"owner","type":"User"},"author_association":"MEMBER","state":"PENDING","body":"draft"},
+    {"id":8,"user":{"login":"owner","type":"User"},"author_association":"MEMBER","state":"COMMENTED","body":"Review at head 0123456: MINOR\n\n1. The queue re-ranks every frame;   cache the order."}]'
+  forge "$dir" inline '[{"id":7,"user":{"login":"owner","type":"User"},"author_association":"MEMBER","path":"a.py","line":3,"body":"Own inline note"}]'
   run_relay "$dir" sweep || fail "sweep failed: $(cat "$dir/err")"
   assert_equals 1 "$(records "$dir" t1)" "only the human, non-own item should be relayed"
   bodies=$(all_bodies "$dir" t1)
@@ -172,6 +177,7 @@ test_cursor_survives_restart_and_baseline() {
   assert_equals 0 "$(records "$dir" t1)" "a PR first seen without a cursor must be baselined, not replayed"
   assert_present "$dir/home/state/t1.pr-comment-relay" "the baseline should persist a cursor"
   forge "$dir" comments "[$(human 11 'Old thread before the relay existed'),$(human 12 'Fresh ask')]"
+  pr_state "$dir" open 2026-12-15T01:00:00Z
   run_relay "$dir" sweep
   assert_equals 1 "$(records "$dir" t1)" "a new process should send only the comment newer than the cursor"
   assert_contains "$(all_bodies "$dir" t1)" "Fresh ask" "the new comment should be the one relayed"
@@ -273,10 +279,94 @@ test_pr_check_registers_cursor() {
   forge "$dir" comments "[$(human 61 'First comment after registration')]"
   run_relay "$dir" sweep
   assert_equals 1 "$(records "$dir" t1)" "the first comment after registration should be relayed"
-  pass "fm-pr-comment-relay: PR registration arms the relay for every later comment"
+  # A Playbot lane already holds its own poll, so registration ends with the
+  # collision status; the relay cursor must still be written first.
+  fm_write_meta "$dir/home/state/lane1.meta" "kind=lane" "playbot_project=project_abc" \
+    "playbot_workspace=ws_123" "playbot_thread=chat-lane-1" "mode=direct-PR"
+  printf '#!/usr/bin/env bash\n# fm-playbot-lane-supervision-poll v1\nexit 0\n' >"$dir/home/state/lane1.check.sh"
+  chmod 700 "$dir/home/state/lane1.check.sh"
+  local rc=0
+  env PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
+    "$ROOT/bin/fm-pr-check.sh" lane1 "$URL" >"$dir/out" 2>"$dir/err" || rc=$?
+  expect_code 3 "$rc" "a lane poll collision should end registration with its reserved status"
+  assert_present "$dir/home/state/lane1.pr-comment-relay" "a lane PR registration must still write its relay cursor"
+  run_relay "$dir" sweep
+  assert_equals 1 "$(wc -l <"$dir/lanes.log" | tr -d ' ')" "the lane should receive the comment posted after registration"
+  pass "fm-pr-comment-relay: PR registration arms the relay for every later comment, lanes included"
+}
+
+test_unchanged_pr_skips_list_reads() {
+  local dir
+  dir=$(setup_case gate)
+  register "$dir"
+  forge "$dir" comments "[$(human 71 'First')]"
+  RELAY_ENV=(FM_PR_COMMENT_RELAY_FULL_SECS=3600)
+  run_relay "$dir" sweep
+  assert_equals 1 "$(records "$dir" t1)" "the first read should relay the comment"
+  : >"$dir/gh.log"
+  run_relay "$dir" sweep
+  assert_equals 1 "$(wc -l <"$dir/gh.log" | tr -d ' ')" "an unchanged PR should cost one forge read"
+  forge "$dir" comments "[$(human 71 'First'),$(human 72 'Second')]"
+  pr_state "$dir" open 2026-12-15T00:05:00Z
+  run_relay "$dir" sweep
+  assert_equals 2 "$(records "$dir" t1)" "a moved update time should trigger the full read"
+  forge "$dir" comments "[$(human 71 'First'),$(human 72 'Second'),$(human 73 'Third')]"
+  RELAY_ENV=(FM_PR_COMMENT_RELAY_FULL_SECS=0)
+  run_relay "$dir" sweep
+  RELAY_ENV=()
+  assert_equals 3 "$(records "$dir" t1)" "the backstop full read should find a comment the update time missed"
+  pass "fm-pr-comment-relay: an unchanged PR costs one read and the backstop still finds new comments"
+}
+
+# The watcher itself starts the relay: a comment reaches the worker with no
+# supervising turn, and a failing relay surfaces as a queued wake the watcher
+# delivers.
+watch_until() { # <case-dir> <ticks> <condition-command...>; runs the real watcher meanwhile
+  local dir=$1 ticks=$2 pid i=0 rc=1
+  shift 2
+  env PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_STATE_OVERRIDE="$dir/home/state" \
+    FM_DATA_OVERRIDE="$dir/home/data" FAKE_FORGE="$dir/forge" FAKE_GH_LOG="$dir/gh.log" \
+    FM_SEND_SETTLE=0 FM_POLL=1 FM_SIGNAL_GRACE=1 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+    "${RELAY_ENV[@]}" "$ROOT/bin/fm-watch.sh" >"$dir/watch.out" 2>"$dir/watch.err" &
+  pid=$!
+  while [ "$i" -lt "$ticks" ]; do
+    # A watcher that ends its cycle on an unrelated wake leaves the detached
+    # relay running, so the condition keeps being polled either way.
+    if "$@"; then rc=0; break; fi
+    sleep 0.2
+    i=$((i + 1))
+  done
+  kill "$pid" 2>/dev/null
+  wait "$pid" 2>/dev/null
+  return "$rc"
+}
+
+relay_wake_queued() { grep -q 'check: pr-comment-relay' "$1/home/state/.wake-queue" 2>/dev/null; }
+
+test_watcher_runs_the_relay() {
+  local dir
+  dir=$(setup_case watcher)
+  register "$dir"
+  forge "$dir" comments "[$(human 81 'Seen through the watcher')]"
+  watch_until "$dir" 100 test -f "$dir/home/state/t1.inbox/001.msg" \
+    || fail "the watcher should relay a new comment without a supervising turn: $(tail -5 "$dir/watch.err")"
+  assert_contains "$(all_bodies "$dir" t1)" "Seen through the watcher" "the watcher-driven relay should carry the comment"
+
+  dir=$(setup_case watcher-fail)
+  register "$dir"
+  forge "$dir" comments "[$(human 82 'Undeliverable')]"
+  printf '#!/usr/bin/env bash\nexit 1\n' >"$dir/fakebin/failsend"
+  chmod +x "$dir/fakebin/failsend"
+  RELAY_ENV=(FM_PR_COMMENT_RELAY_SEND_BIN="$dir/fakebin/failsend")
+  watch_until "$dir" 100 relay_wake_queued "$dir" \
+    || fail "a failing relay started by the watcher should queue its wake: $(cat "$dir/watch.out") $(tail -5 "$dir/watch.err")"
+  RELAY_ENV=()
+  pass "fm-pr-comment-relay: the watcher runs the relay and a failing relay queues its wake"
 }
 
 test_new_items_delivered_once
+test_watcher_runs_the_relay
+test_unchanged_pr_skips_list_reads
 test_bot_and_own_items_skipped
 test_cursor_survives_restart_and_baseline
 test_merged_pr_stops_relaying
