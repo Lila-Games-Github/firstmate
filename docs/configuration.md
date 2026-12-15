@@ -1585,3 +1585,40 @@ Only after those retries exhaust does it remove the lock, and only when it is pr
 A live lock, a missing `lsof`, any failed check, or any other fetch failure keeps today's behavior.
 Every wait, retry, and removal is printed to stderr, and a successful recovery also prints one `recovered:` summary line to stdout so a session-start refresh - which discards fleet-sync stderr and relays only stdout - still surfaces it.
 The shared staleness proof lives in `bin/fm-lock-lib.sh`, which both `fm-teardown.sh` and `fm-fleet-sync.sh` use.
+
+## PR review publication and monitoring
+
+`bin/fm-review-post.py` is an opt-in command for posting a completed review and its Playbot notice, and for monitoring open PR heads.
+Its private `config/review-post.json` has this schema; all fields are required, and the repository must use canonical `owner/name` form.
+
+```json
+{
+  "repository": "owner/name",
+  "base": "development",
+  "project": "Playbot project id",
+  "channel": "Playbot channel id",
+  "authors": {
+    "github-login": { "type": "agent", "id": "Playbot participant id", "label": "Display name" }
+  }
+}
+```
+
+The configuration is gitignored and belongs to the operating home selected by `FM_HOME`.
+There is no default recipient; an unmapped author blocks posting.
+The script header and `--help` own exact command syntax.
+Use `track` once per PR head and review task, with its required verdict; batched tasks use one call per head.
+A tracked head becomes finished-not-posted only after the task status has a final `done:` event and its per-PR post artifact and optional inline comments validate.
+A failed or held task is not publishable, and a new PR head is a new record.
+Posting is a separate explicit firstmate decision and requires the same completion evidence.
+The private ledger in `data/review-post/ledger.json` holds independent GitHub review and Playbot notice receipts keyed by repository, PR number, and full reviewed head.
+An uncertain notice stays pending; rerunning `post` reads the channel before sending again.
+
+For adoption, reconcile the legacy ledger with `arm --legacy-ledger <path> --legacy-check <id>`.
+The arm command imports historical heads, checks the current open PR list, registers a trusted `state/review-post.check.sh`, then unregisters the named old check.
+It requires the legacy ledger when replacing an old check, so unseen current heads still wake as unreviewed.
+Each imported head needs an explicit `track` call with its verdict before it can become finished-not-posted or be posted, so an ambiguous old ledger row cannot replay a historical review.
+Historical baseline heads are not replayed as new work; a changed head is eligible at the next check.
+Keep a captain review hold in `state/pr-review-hold.txt` as a PR number on its own line, or preserve an imported held legacy row.
+Posting refuses both holds; `release` removes an imported head hold after firstmate decides to release it.
+The existing watcher invokes the registered check at its ordinary slow-check cadence.
+Run `disarm` to remove the registered check and its trust binding.
