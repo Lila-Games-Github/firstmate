@@ -584,7 +584,9 @@ This section is the single owner of the canonical schema and its per-field seman
 {
   "rules": [
     {
+      "id": "stable-rule-id",
       "when": "<natural-language condition describing a kind of task>",
+      "constraints": { "allowed_reviewer_families": ["claude"], "different_from_author": true, "required_capabilities": ["real-device"] },
       "approval": "captain",
       "floor": { "scope": "<quota-axi scope>", "min_percent": 20, "provider": "<quota-axi provider>" },
       "use": [
@@ -600,7 +602,11 @@ This section is the single owner of the canonical schema and its per-field seman
 }
 ```
 
-Per rule, `when` and `use` are required; the top-level `rules` array itself may be absent or empty for a default-only configuration.
+Per rule, `when` and `use` are required; typed resolution also requires a unique stable `id` matching `^[a-z][a-z0-9_-]*$` other than `default`.
+The `id` persists when wording or rule order changes; the top-level `rules` array itself may be absent or empty for a default-only configuration.
+Existing typed-resolution homes must add ids to their local rules before using the resolver after this change.
+Optional `constraints` apply after classification: `allowed_reviewer_families` limits candidates by declared or mapped provider, `different_from_author` requires a distinct `author_family`, and `required_capabilities` requires true values for every named capability.
+Pass local evidence with `--capability-evidence FILE`, containing `{"source":"<local evidence source>","author_family":"<provider family>","capabilities":{"real-device":true}}`; absent or insufficient evidence makes constrained candidates ineligible.
 Both `use` and the optional top-level `default` accept either one profile object or a non-empty array of profile objects.
 The single-object form stays fully backward-compatible; an ordinary profile needs `harness`, while a Playbot lane profile has `surface: "playbot"`, a catalog-listed `model`, and a supported `effort`, with no `harness`.
 Bootstrap and typed resolution read `${PLAYBOT_HARNESS_HOME:-~/.playbot/harness}/playbot-model-catalog.json`, the same catalog as `bin/fm-playbot-lanes.mjs`, and report an unreadable catalog, unlisted model, or unsupported effort as an actionable configuration error.
@@ -668,6 +674,7 @@ Pi dispatches of `openrouter/openai/` and `openrouter/anthropic/` model ids are 
 Set `config/prepaid-credit-floor-usd` to one nonnegative USD amount to override that floor for this home; the setting is inherited by secondmate homes, and a prepaid provider (OpenRouter, or any provider whose snapshot row carries credits) with an absent or unreadable balance is disclosed while dispatch proceeds.
 Subscription providers without credits, such as Claude and Codex, pass silently, as does a dispatch whose provider does not resolve.
 The `profile:` line from `bin/fm-dispatch-resolve.sh` includes `--routing-rule` and `--routing-provider`; for a hand-picked profile, pass `--routing-reason` with the reason for overriding the resolved choice.
+For typed resolution, `--routing-rule` carries the stable rule id rather than the rule wording.
 An omitted rule is recorded as `manual` with `reason-not-recorded`, so legacy callers are visible in the review instead of being attributed to a rule.
 Relaunches preserve the original routing facts and increment `routing_relaunches` while retaining the harness history used to find rerun sessions.
 Teardown appends one JSON object per task incarnation to `data/routing-ledger.jsonl` before removing task runtime records, including when usage cannot be read.
@@ -720,6 +727,9 @@ bin/fm-dispatch-resolve.sh data/<id>/brief.md --project <name>        # TOON blo
 ```
 
 Firstmate invokes the resolve path directly after writing the brief, without a preflight; the absent-key off line is handled exactly like every other non-clear outcome.
+On the opted-in path with at least one rule, a brief at `data/<task>/brief.md` produces `data/<task>/routing-decision.json`; its schema and local validation command are owned by `bin/fm-routing-decision.py`.
+The record binds home and task identity, brief and config SHA-256 digests, status, matched rule id, selection reason, requested and observed profiles, capability evidence, and time, without retaining the brief or external response.
+The observed profile remains null until a launcher integration supplies one; `bin/fm-routing-decision.py validate` is a read-only, launcher-independent check of a proposed launch against that record and its current local inputs.
 When on and at least one rule exists, the tool sends the project name and the whole brief as state and asks one Choice question whose options are every rule's `when` plus the fixed neutral option for no matching rule; the model never sees quota, catalogs, `why`, `use`, or approvals.
 An absent rules file, a default-only file, or `rules: []` returns the non-clear reason `no rules to match` without a model or quota request, leaving firstmate's existing routing in control; an existing but unreadable or malformed rules file, including a broken symlink, remains an actionable exit 2 configuration error.
 Everything after the answer runs in code: the confidence floor, the matched rule's `approval` and `floor`, each candidate's `provider` and `floor`, every applicable account-wide and model/product row from one `quota-axi --json` snapshot, Playbot-first eligibility, and the numeric `spendPriority` argmax for harness candidates using each candidate's limiting row.
