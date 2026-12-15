@@ -3,7 +3,7 @@
 # profile from a task brief with typesafe.ai's System One model (Jev), opt-in.
 #
 # Usage:
-#   fm-dispatch-resolve.sh <brief-file> [--project <name>]
+#   fm-dispatch-resolve.sh <brief-file> [--project <name>] [--capability-evidence <json-file>]
 #
 # Opt-in gate: TYPESAFE_API_KEY non-empty in this process environment, else a
 #   TYPESAFE_API_KEY= line in $FM_HOME/.env read with fmx_env_get, the same
@@ -92,10 +92,11 @@ usage() {
   ' "$0"
 }
 
-BRIEF='' PROJECT='' RULES_PATH="$CONFIG/crew-dispatch.json" RULES=''
+BRIEF='' PROJECT='' EVIDENCE_FILE='' RULES_PATH="$CONFIG/crew-dispatch.json" RULES=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --project) [ $# -ge 2 ] || die "--project needs a value"; PROJECT=$2; shift 2 ;;
+    --capability-evidence) [ $# -ge 2 ] || die "--capability-evidence needs a value"; EVIDENCE_FILE=$2; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     -*) die "unknown flag $1" ;;
     *) [ -z "$BRIEF" ] || die "one brief file only"; BRIEF=$1; shift ;;
@@ -114,6 +115,7 @@ fi
 # ---- inputs --------------------------------------------------------------------
 [ -n "$BRIEF" ] || die "brief file required (see --help)"
 [ -r "$BRIEF" ] || die "brief file not readable: $BRIEF"
+[ -z "$EVIDENCE_FILE" ] || [ -r "$EVIDENCE_FILE" ] || die "capability evidence not readable: $EVIDENCE_FILE"
 [ -e "$RULES_PATH" ] || [ -L "$RULES_PATH" ] || no_rules
 [ -r "$RULES_PATH" ] || die "rules file not readable: $RULES_PATH"
 command -v jq >/dev/null 2>&1 || die "jq required"
@@ -165,6 +167,9 @@ rules_err=$(jq -r --argjson verified_harnesses "$VERIFIED_HARNESSES" --argjson c
   elif has("rules") and (.rules | type) != "array" then "rules must be an array"
   elif any((.rules // [])[]; type != "object") then "each rule must be an object"
   elif any((.rules // [])[]; (.when | type) != "string" or (.when | length) == 0) then "each rule needs non-empty when"
+  elif any((.rules // [])[]; (.id | type) != "string" or (.id | test("^[a-z][a-z0-9_-]*$") | not) or .id == "default") then "each rule needs a stable id matching ^[a-z][a-z0-9_-]*$ other than default"
+  elif (([.rules[]?.id] | length) != ([.rules[]?.id] | unique | length)) then "rule ids must be unique"
+  elif any((.rules // [])[]; has("constraints") and ((.constraints | type) != "object" or ((.constraints | keys - ["allowed_reviewer_families", "different_from_author", "required_capabilities"]) | length) > 0 or (has("allowed_reviewer_families") and ((.constraints.allowed_reviewer_families | type) != "array" or (.constraints.allowed_reviewer_families | length) == 0 or any(.constraints.allowed_reviewer_families[]; type != "string" or length == 0))) or (has("different_from_author") and (.constraints.different_from_author | type) != "boolean") or (has("required_capabilities") and ((.constraints.required_capabilities | type) != "array" or any(.constraints.required_capabilities[]; type != "string" or length == 0))))) then "rule constraints are malformed"
   elif any((.rules // [])[]; (profiles(.use) | length) == 0) then "each rule needs at least one use profile"
   elif any((.rules // [])[]; has("approval") and .approval != "captain") then "approval must be \"captain\" when present"
   elif any((.rules // [])[]; has("select") and ((.select | type) != "string" or (.select | length) == 0)) then "select must be a non-empty string"
@@ -212,9 +217,45 @@ done < <(jq -r '
   | map(.harness) | map(select(. != null)) | unique | .[]' "$RULES")
 
 RULE_COUNT=$(jq -r '(.rules // []) | length' "$RULES")
+EVIDENCE='{}'
+if [ -n "$EVIDENCE_FILE" ]; then
+  EVIDENCE=$(jq -c 'if type == "object" and ((.capabilities // {}) | type) == "object" and ((.author_family // "") | type) == "string" and ((.source // "") | type) == "string" then {capabilities: (.capabilities // {}), author_family: (.author_family // null), source: (.source // null)} else error("invalid capability evidence") end' "$EVIDENCE_FILE") || die "malformed capability evidence"
+fi
+
+# A decision is scoped to one task in the effective home, even on an error.
+BRIEF_REAL=$(realpath "$BRIEF") || die "could not resolve brief path"
+HOME_REAL=$(realpath "$FM_HOME") || die "could not resolve home path"
+case "$BRIEF_REAL" in
+  "$HOME_REAL"/data/*/brief.md) TASK_ID=${BRIEF_REAL#"$HOME_REAL"/data/}; TASK_ID=${TASK_ID%/brief.md} ;;
+  *) die "brief must be $HOME_REAL/data/<task>/brief.md for decision recording" ;;
+esac
+case "$TASK_ID" in */*|'') die "brief has invalid task identity" ;; esac
+BRIEF_SNAPSHOT=$(mktemp) || die "mktemp failed"
+EVIDENCE_SNAPSHOT=''
+trap 'rm -f "$RULES" "$BRIEF_SNAPSHOT" "$EVIDENCE_SNAPSHOT"' EXIT
+cp "$BRIEF" "$BRIEF_SNAPSHOT" || die "could not snapshot brief: $BRIEF"
+if [ -n "$EVIDENCE_FILE" ]; then
+  EVIDENCE_SNAPSHOT=$(mktemp) || die "mktemp failed"
+  printf '%s\n' "$EVIDENCE" > "$EVIDENCE_SNAPSHOT"
+fi
+
+record_decision() {
+  local result_file
+  result_file=$(mktemp) || die "mktemp failed"
+  printf '%s\n' "$1" > "$result_file"
+  if [ -n "$EVIDENCE_SNAPSHOT" ] && [ "${2:-}" != error ]; then
+    python3 "$SCRIPT_DIR/fm-routing-decision.py" write --home "$FM_HOME" --task "$TASK_ID" --brief "$BRIEF_SNAPSHOT" --config "$RULES" --record "$FM_HOME/data/$TASK_ID/routing-decision.json" --result "$result_file" --evidence "$EVIDENCE_SNAPSHOT" || die "decision record write failed"
+  else
+    python3 "$SCRIPT_DIR/fm-routing-decision.py" write --home "$FM_HOME" --task "$TASK_ID" --brief "$BRIEF_SNAPSHOT" --config "$RULES" --record "$FM_HOME/data/$TASK_ID/routing-decision.json" --result "$result_file" || die "decision record write failed"
+  fi
+  rm -f "$result_file"
+}
 
 emit_error() {
   local reason=$1
+  local record_reason=$reason
+  case "$record_reason" in http\ *) record_reason=${record_reason%%:*} ;; esac
+  record_decision "$(jq -n --arg reason "$record_reason" '{status:"error",rule:null,reason:$reason}')" error
   echo "dispatch-resolve: error ($reason)" >&2
   printf 'dispatch-resolve:\n  status: error\n  reason: %s\n' "$reason"
   exit 0
@@ -226,13 +267,13 @@ fi
 
 RESP_FILE=$(mktemp) || die "mktemp failed"
 QUOTA=$(mktemp) || { rm -f "$RESP_FILE"; die "mktemp failed"; }
-trap 'rm -f "$RULES" "$RESP_FILE" "$QUOTA"' EXIT
+trap 'rm -f "$RULES" "$BRIEF_SNAPSHOT" "$EVIDENCE_SNAPSHOT" "$RESP_FILE" "$QUOTA"' EXIT
 LAT_MS=null
 command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
-  REQUEST=$(jq -n --rawfile brief "$BRIEF" --arg project "$PROJECT" --arg model "$TS_MODEL" \
+  REQUEST=$(jq -n --rawfile brief "$BRIEF_SNAPSHOT" --arg project "$PROJECT" --arg model "$TS_MODEL" \
     --arg none_criterion "$DEFAULT_WHEN" --slurpfile rules "$RULES" '
     ($rules[0]) as $cfg |
-    ($cfg.rules | to_entries | map({key: ("rule_" + ((.key + 1) | tostring)), value: .value.when}) | from_entries) as $criteria |
+    ($cfg.rules | map({key: .id, value: .when}) | from_entries) as $criteria |
     {
       model: $model,
       state: {task: {project: $project, brief: $brief}},
@@ -253,7 +294,7 @@ command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
   LAT_MS=$(( T1 - T0 ))
   [ "$HTTP" = 200 ] || emit_error "http $HTTP after ${LAT_MS} ms: $(head -c 200 "$RESP_FILE" 2>/dev/null | tr '\n' ' ')"
 jq -e --slurpfile rules "$RULES" '
-    (($rules[0].rules | to_entries | map("rule_" + ((.key + 1) | tostring))) + ["default"] | sort) as $choices |
+    (($rules[0].rules | map(.id)) + ["default"] | sort) as $choices |
     (.answers.rule.choice | type) == "string" and
     (.answers.rule.confidence | type) == "number" and
     .answers.rule.confidence >= 0 and .answers.rule.confidence <= 1 and
@@ -273,9 +314,12 @@ quota-axi --json > "$QUOTA" 2>/dev/null || emit_error "quota-axi --json failed"
 fm_quota_json_valid < "$QUOTA" || emit_error "quota-axi --json returned an invalid snapshot"
 
 # ---- resolution: declared gates + quota evidence + argmax, all in jq ------------
-RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg none_criterion "$DEFAULT_WHEN" --argjson pmap "$PMAP" \
+RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg none_criterion "$DEFAULT_WHEN" --argjson pmap "$PMAP" --argjson evidence "$EVIDENCE" \
   --slurpfile resp "$RESP_FILE" --slurpfile rules "$RULES" --slurpfile quota "$QUOTA" '
   ($resp[0]) as $r | ($rules[0]) as $cfg | ($quota[0]) as $q | ($r.answers.rule) as $a |
+  ($a.choice) as $choice |
+  (if $choice == "default" then null else ([$cfg.rules[] | select(.id == $choice)] | first) end) as $rule |
+  ($rule.constraints // {}) as $constraints |
   def profiles($v): if ($v | type) == "array" then $v elif ($v | type) == "object" then [$v] else [] end;
   def prov($p): ([$q.providers[] | select(.provider == $p)] | first) // null;
   def rows($p): (prov($p) | .quotaSemantics.effectiveAvailability // []);
@@ -302,7 +346,11 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
     $rows | map({scope, status, pct: (.effectivePercentRemaining // null), runway: (.runway.status // null), spendPriority: (.selection.spendPriority // null)});
   def evaluate($c; $policy):
     (provider_of($c)) as $p |
-    if $p == null and $c.surface? == "playbot" then {profile: $c, eligible: true, unranked: true, unknown: true, reason: "Playbot quota not mapped; verify live lane quota"}
+    if $constraints.allowed_reviewer_families and (($constraints.allowed_reviewer_families | index($p)) == null) then {profile: $c, provider: $p, eligible: false, reason: "reviewer family outside allowed_reviewer_families"}
+    elif $constraints.different_from_author == true and ($evidence.author_family // null) == null then {profile: $c, provider: $p, eligible: false, reason: "author family evidence missing"}
+    elif $constraints.different_from_author == true and $p == $evidence.author_family then {profile: $c, provider: $p, eligible: false, reason: "reviewer family matches author family"}
+    elif any(($constraints.required_capabilities // [])[]; $evidence.capabilities[.] != true) then {profile: $c, provider: $p, eligible: false, reason: "required capability evidence missing"}
+    elif $p == null and $c.surface? == "playbot" then {profile: $c, eligible: true, unranked: true, unknown: true, reason: "Playbot quota not mapped; verify live lane quota"}
     elif $p == null then {profile: $c, eligible: false, reason: "no provider family for harness \($c.harness); declare provider on the profile"}
     elif prov($p) == null then {profile: $c, provider: $p, eligible: true, unranked: true, reason: "provider \($p) not in the quota snapshot"}
     else
@@ -346,13 +394,6 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
          spendPriority: $limiting.selection.spendPriority, runway: $limiting.runway.status, eligible: true, reason: "ok"}
       end
     end;
-  ($a.choice) as $choice |
-  (if ($choice | test("^rule_[1-9][0-9]*$"))
-   then ($choice | ltrimstr("rule_") | tonumber)
-   else null end) as $rule_number |
-  (if $choice == "default" then null
-   elif $rule_number != null and $rule_number <= (($cfg.rules // []) | length) then $cfg.rules[$rule_number - 1]
-   else null end) as $rule |
   (if $rule == null then "none" else floor_state($rule.floor; $rule.floor.provider) end) as $rule_floor_state |
   (if $choice != "default" and $rule == null then []
    elif $rule == null then profiles($cfg.default // null)
@@ -394,7 +435,7 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
      else null end) as $explicit |
     if $sel.policy == "ordered" and $explicit != null then
       $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $explicit,
-        routing_rule: $rule.when}
+        selection_reason: "first eligible profile in listed order", routing_rule: $sel.source}
     elif $sel.policy == "ranked" and $explicit != null then
       ([$elig[] | select(.profile.prepaid_preference == true and .provider != null and
         prov(.provider).credits.unit == "usd" and
@@ -403,18 +444,22 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
       (if ($prepaid | length) > 0 then $prepaid else $elig end) as $pool |
       if ([$pool[] | select(.spendPriority == $explicit.spendPriority)] | length) > 1 then
         $ev + {status: "escalate", reason: "genuine spendPriority tie", note: $sel.note, candidates: $cands}
-      else $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $explicit, routing_rule: $rule.when} end
+      else $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $explicit,
+        selection_reason: (if ($prepaid | length) > 0 then "prepaid preference then highest spendPriority" else "highest spendPriority among eligible candidates" end),
+        routing_rule: $sel.source} end
     elif $sel.policy == "legacy" or $sel.policy == "quota-balanced" then
     if $playbot != null then $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $playbot,
+      selection_reason: "eligible Playbot profile has priority",
       fallback: ([$sel.use[] | select(. != $playbot.profile)] | first),
-      routing_rule: (if $sel.source == "default" then "default" else $rule.when end)}
+      routing_rule: $sel.source}
     elif ($elig | length) == 0 then $ev + {status: "escalate", reason: "no rankable eligible candidate", note: $sel.note, candidates: $cands}
     else
       ($elig | max_by(.spendPriority)) as $best |
       ([$elig[] | select(.spendPriority == $best.spendPriority)] | length) as $ties |
       if $ties > 1 then $ev + {status: "escalate", reason: "genuine spendPriority tie", note: $sel.note, candidates: $cands}
       else $ev + {status: "clear", note: $sel.note, candidates: $cands, chosen: $best,
-        routing_rule: (if $sel.source == "default" then "default" else $rule.when end)}
+        selection_reason: "highest spendPriority among eligible candidates",
+        routing_rule: $sel.source}
         + (if ($unranked | length) > 0 then
              {unranked_note: "\($unranked | length) eligible candidate(s) unranked (\([$unranked[].provider] | unique | join(", ")))"}
            else {} end)
@@ -423,6 +468,8 @@ RESULT=$(jq -n --arg floor "$CONFIDENCE_FLOOR" --argjson lat "$LAT_MS" --arg non
     else $ev + {status: "escalate", reason: "no rankable eligible candidate", note: $sel.note, candidates: $cands}
     end
   end') || emit_error "resolution failed"
+
+record_decision "$RESULT"
 
 TEXT=$(jq -r '
   def flat: tostring | gsub("[\t\r\n]"; " ");
