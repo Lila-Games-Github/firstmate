@@ -74,6 +74,16 @@ test_bad_rule_keeps_last_valid_local_copy() {
   assert_grep $'data/captain-shared.md\tskipped\t' "$report" 'malformed rule must be reported as skipped'
   assert_shared_readonly "$second/data/captain-shared.md"
 
+  printf '%s\n' 'Malformed shared header' > "$primary/data/captain-shared.md"
+  : > "$report"
+  FM_CONFIG_INHERIT_REPORT="$report" propagate_secondmate_inheritance "$primary" "$second" \
+    >/dev/null 2>"$err"; rc=$?
+  [ "$rc" -eq 0 ] || fail 'malformed shared header blocked unrelated inheritance'
+  cmp -s "$TMP_ROOT/last-valid.md" "$second/data/captain-shared.md" \
+    || fail 'malformed shared header replaced the last valid copy'
+  assert_grep 'primary source header missing required main-authoritative warning' "$err" \
+    'malformed header skip needs an explicit warning'
+
   write_approved_shared "$primary/data/captain-shared.md" valid-v3
   : > "$report"
   FM_CONFIG_INHERIT_REPORT="$report" propagate_secondmate_inheritance "$primary" "$second" \
