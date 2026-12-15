@@ -355,7 +355,7 @@ A `phase:` line is a worker's self-reported phase for the crew board, never a wa
 
 Handle actionable wakes as follows:
 
-1. For `signal:`, read the listed event lines first, then reconcile current state only where action depends on it.
+1. For `signal:`, read the listed event lines first, then reconcile current state only where action depends on it; load `captain-hold-lifecycle` for a `needs-decision` event and classify that decision in the same turn.
 2. For `stale:`, inspect the recorded endpoint and load `stuck-crewmate-recovery` for a stopped, looping, confused, or unresponsive worker; a deep-inspection reason also requires current-state and validation-log inspection.
 3. For `check:`, act on the named poll result, including merges, contribution signals, Relay events, process-to-event source results, and captain inbox notes; a handled inbox note is also acknowledged with `bin/fm-inbox.sh drain --ack <id>`, or it stays counted as still waiting for firstmate.
 4. For `heartbeat:`, review the whole fleet from the structured fleet view, reconcile suspicious tasks and PR state, update the backlog, and never report an unchanged fleet as progress.
