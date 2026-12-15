@@ -9473,7 +9473,7 @@ git -C "$FIXTURE_ROOT/worker" push --quiet origin retirement-squash-landing >/de
 squash_workspace() {
   # squash_workspace <id> <commit-count>; prints the HEAD commit and the first commit.
   local ws="$FIXTURE_ROOT/worker/.worktrees/$1" i
-  git -C "$FIXTURE_ROOT/worker" worktree add -b "fix/$1" "$ws" retirement-squash-landing >/dev/null \
+  git -C "$FIXTURE_ROOT/worker" worktree add --quiet -b "fix/$1" "$ws" retirement-squash-landing >/dev/null \
     || fail "could not create squash worktree $1"
   git -C "$ws" config user.name "Firstmate tests"
   git -C "$ws" config user.email "firstmate-tests@example.invalid"
@@ -9536,7 +9536,7 @@ git -C "$FIXTURE_ROOT/worker" branch retirement-squash-stale origin/main >/dev/n
 git -C "$FIXTURE_ROOT/worker" push --quiet origin retirement-squash-stale >/dev/null 2>&1 \
   || fail "could not publish the stale-local landing branch"
 stale_ws="$FIXTURE_ROOT/worker/.worktrees/ws-squash-origin"
-git -C "$FIXTURE_ROOT/worker" worktree add -b fix/ws-squash-origin "$stale_ws" retirement-squash-stale >/dev/null \
+git -C "$FIXTURE_ROOT/worker" worktree add --quiet -b fix/ws-squash-origin "$stale_ws" retirement-squash-stale >/dev/null \
   || fail "could not create the origin-landed worktree"
 git -C "$stale_ws" config user.name "Firstmate tests"
 git -C "$stale_ws" config user.email "firstmate-tests@example.invalid"
@@ -9546,7 +9546,7 @@ git -C "$stale_ws" push --quiet origin "HEAD:retirement-squash-stale" >/dev/null
   || fail "could not advance origin's landing branch"
 add_retirement_workspace ws-squash-origin "$stale_ws" fix/ws-squash-origin
 local_pr_ws="$FIXTURE_ROOT/worker/.worktrees/ws-squash-local-pr"
-git -C "$FIXTURE_ROOT/worker" worktree add -b fix/ws-squash-local-pr "$local_pr_ws" origin/main >/dev/null \
+git -C "$FIXTURE_ROOT/worker" worktree add --quiet -b fix/ws-squash-local-pr "$local_pr_ws" origin/main >/dev/null \
   || fail "could not create the local-only squash worktree"
 git -C "$local_pr_ws" config user.name "Firstmate tests"
 git -C "$local_pr_ws" config user.email "firstmate-tests@example.invalid"
