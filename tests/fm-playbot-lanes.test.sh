@@ -9430,6 +9430,181 @@ if (landing.evidence !== 'local-branch' || landing.commit !== process.env.COMMIT
 NODE
 pass "fm-playbot-lanes: a local-only registry posture accepts the main clone's local landing branch as landing evidence"
 
+# ---------------------------------------------------------------------------
+# Squash-merged landing: a project that squash-merges feat/fix PRs never makes
+# the workspace's commits ancestors of its landing branch, so a merged PR into
+# that branch whose final head is the workspace HEAD is the landing evidence.
+# The fixture names the worker remote as a GitHub URL that Git rewrites to the
+# local bare remote, and a gh-axi stub serves GitHub's raw commit->pulls answer
+# through the tool's own jq filter.
+# ---------------------------------------------------------------------------
+squash_bin="$FIXTURE_ROOT/squash-bin"
+squash_pulls="$FIXTURE_ROOT/squash-pulls"
+mkdir -p "$squash_bin" "$squash_pulls"
+cat > "$squash_bin/gh-axi" <<'SH'
+#!/usr/bin/env bash
+# Fixture gh-axi: api repos/<repo>/commits/<sha>/pulls --jq <filter>.
+[ "$1" = api ] || exit 9
+commit=$(printf '%s\n' "$2" | sed -n 's#^repos/[^/]*/[^/]*/commits/\([0-9a-f]*\)/pulls.*#\1#p')
+printf '%s\n' "$2" >> "$SQUASH_PULLS/calls"
+file="$SQUASH_PULLS/$commit.json"
+if [ -f "$SQUASH_PULLS/$commit.fail" ]; then printf 'Error: Validation error\ncode: VALIDATION_ERROR\n'; exit 2; fi
+[ -f "$file" ] || file=/dev/null
+body=$( { cat "$file"; [ -s "$file" ] || printf '[]'; } | jq -r "$4") || exit 3
+printf 'api_response:\n  body: %s\n  truncated: false\n' "$body"
+SH
+chmod +x "$squash_bin/gh-axi"
+squash_pull() {
+  # squash_pull <workspace-commit> <number> <merged:true|false> <base> <pr-head> [base-repo]
+  jq -cn --arg n "$2" --arg merged "$3" --arg base "$4" --arg head "$5" --arg repo "${6:-fixture-org/frogpile}" \
+    '[{number:($n|tonumber), html_url:("https://github.com/fixture-org/frogpile/pull/"+$n), state:"closed",
+       merged_at:(if $merged=="true" then "2026-12-14T03:53:31Z" else null end),
+       base:{ref:$base, repo:{full_name:$repo}}, head:{sha:$head, ref:"fix/squash"}}]' > "$squash_pulls/$1.json"
+}
+squash_list() {
+  SQUASH_PULLS="$squash_pulls" PATH="$squash_bin:$PATH" cleanup_list "$@"
+}
+worker_origin_url=$(git -C "$FIXTURE_ROOT/worker" config --get remote.origin.url)
+git -C "$FIXTURE_ROOT/worker" config remote.origin.url https://github.com/fixture-org/frogpile.git
+git -C "$FIXTURE_ROOT/worker" config "url.$worker_origin_url.insteadOf" https://github.com/fixture-org/frogpile.git
+git -C "$FIXTURE_ROOT/worker" branch retirement-squash-landing origin/main >/dev/null
+git -C "$FIXTURE_ROOT/worker" push --quiet origin retirement-squash-landing >/dev/null 2>&1 \
+  || fail "could not publish the squash landing branch"
+squash_workspace() {
+  # squash_workspace <id> <commit-count>; prints the HEAD commit and the first commit.
+  local ws="$FIXTURE_ROOT/worker/.worktrees/$1" i
+  git -C "$FIXTURE_ROOT/worker" worktree add --quiet -b "fix/$1" "$ws" retirement-squash-landing >/dev/null \
+    || fail "could not create squash worktree $1"
+  git -C "$ws" config user.name "Firstmate tests"
+  git -C "$ws" config user.email "firstmate-tests@example.invalid"
+  for i in $(seq 1 "$2"); do git -C "$ws" commit --allow-empty -m "$1 work $i" >/dev/null; done
+  add_retirement_workspace "$1" "$ws" "fix/$1"
+  printf '%s %s\n' "$(git -C "$ws" rev-parse HEAD)" "$(git -C "$ws" rev-parse HEAD~$(($2 - 1)))"
+}
+read -r squash_head_commit _ < <(squash_workspace ws-squash-head 2)
+read -r squash_later_commit squash_later_first < <(squash_workspace ws-squash-later 2)
+read -r squash_open_commit _ < <(squash_workspace ws-squash-open 1)
+squash_workspace ws-squash-none 1 >/dev/null
+read -r squash_base_commit _ < <(squash_workspace ws-squash-other-base 1)
+read -r squash_repo_commit _ < <(squash_workspace ws-squash-other-repo 1)
+read -r squash_fail_commit _ < <(squash_workspace ws-squash-lookup-fails 1)
+squash_pull "$squash_head_commit" 365 true retirement-squash-landing "$squash_head_commit"
+# GitHub lists the earlier PR for HEAD; its merged head is the first commit, so the later one is unlanded.
+squash_pull "$squash_later_commit" 366 true retirement-squash-landing "$squash_later_first"
+squash_pull "$squash_open_commit" 367 false retirement-squash-landing "$squash_open_commit"
+squash_pull "$squash_base_commit" 368 true main "$squash_base_commit"
+squash_pull "$squash_repo_commit" 369 true retirement-squash-landing "$squash_repo_commit" someone-else/frogpile
+touch "$squash_pulls/$squash_fail_commit.fail"
+squash_list retirement-squash-landing > "$cleanup_out"
+OUT_FILE="$cleanup_out" HEAD_COMMIT="$squash_head_commit" LATER="$squash_later_commit" node --no-warnings <<'NODE' \
+  || fail "merged-PR landing evidence did not separate a squash-merged head from unlanded commits"
+const value = JSON.parse(require('node:fs').readFileSync(process.env.OUT_FILE, 'utf8')).result.structuredContent;
+const byId = Object.fromEntries(value.workspaces.map(workspace => [workspace.workspace.id, workspace]));
+const landed = byId['ws-squash-head'];
+const evidence = landed.roots[0].pullRequestLanding;
+if (!landed.retirable || landed.blockers.length !== 0) process.exit(1);
+if (evidence?.landed !== true || evidence.evidence !== 'merged-pull-request' || evidence.repository !== 'fixture-org/frogpile') process.exit(1);
+if (evidence.pullRequest.number !== 365 || evidence.pullRequest.head !== process.env.HEAD_COMMIT || evidence.pullRequest.relation !== 'head') process.exit(1);
+// Ancestry facts stay truthful: the commits are still ahead of the branch tip.
+if (landed.roots[0].commitsAhead.length !== 2) process.exit(1);
+const expectBlocked = {
+  'ws-squash-later': 'do not end at or locally contain HEAD',
+  'ws-squash-open': 'no merged pull request',
+  'ws-squash-none': 'no merged pull request',
+  'ws-squash-other-base': 'no merged pull request',
+  'ws-squash-other-repo': 'no merged pull request',
+  'ws-squash-lookup-fails': 'Validation error',
+};
+for (const [id, reason] of Object.entries(expectBlocked)) {
+  const workspace = byId[id];
+  const blocker = workspace.blockers.find(candidate => candidate.code === 'unlanded-commits');
+  if (workspace.retirable || !blocker || !blocker.message.includes(reason)) {
+    console.error(id, JSON.stringify(workspace.blockers));
+    process.exit(1);
+  }
+  if (workspace.roots[0].pullRequestLanding?.landed !== false) process.exit(1);
+}
+const later = byId['ws-squash-later'].blockers.find(candidate => candidate.code === 'unlanded-commits');
+if (!later.commits.some(entry => entry.commit === process.env.LATER)) process.exit(1);
+NODE
+pass "fm-playbot-lanes: a merged PR ending at the workspace HEAD lands squash-merged commits; later, unmerged, unrelated, and unreadable PR evidence still blocks"
+
+# A local-only registry posture reads its main clone's local branch, which lags
+# origin when the project lands through PRs; origin's branch then shows the
+# landing, and a merged PR does too.
+git -C "$FIXTURE_ROOT/worker" branch retirement-squash-stale origin/main >/dev/null
+git -C "$FIXTURE_ROOT/worker" push --quiet origin retirement-squash-stale >/dev/null 2>&1 \
+  || fail "could not publish the stale-local landing branch"
+stale_ws="$FIXTURE_ROOT/worker/.worktrees/ws-squash-origin"
+git -C "$FIXTURE_ROOT/worker" worktree add --quiet -b fix/ws-squash-origin "$stale_ws" retirement-squash-stale >/dev/null \
+  || fail "could not create the origin-landed worktree"
+git -C "$stale_ws" config user.name "Firstmate tests"
+git -C "$stale_ws" config user.email "firstmate-tests@example.invalid"
+git -C "$stale_ws" commit --allow-empty -m "landed on origin only" >/dev/null
+stale_commit=$(git -C "$stale_ws" rev-parse HEAD)
+git -C "$stale_ws" push --quiet origin "HEAD:retirement-squash-stale" >/dev/null 2>&1 \
+  || fail "could not advance origin's landing branch"
+add_retirement_workspace ws-squash-origin "$stale_ws" fix/ws-squash-origin
+local_pr_ws="$FIXTURE_ROOT/worker/.worktrees/ws-squash-local-pr"
+git -C "$FIXTURE_ROOT/worker" worktree add --quiet -b fix/ws-squash-local-pr "$local_pr_ws" origin/main >/dev/null \
+  || fail "could not create the local-only squash worktree"
+git -C "$local_pr_ws" config user.name "Firstmate tests"
+git -C "$local_pr_ws" config user.email "firstmate-tests@example.invalid"
+git -C "$local_pr_ws" commit --allow-empty -m "squash merged under local-only" >/dev/null
+local_pr_commit=$(git -C "$local_pr_ws" rev-parse HEAD)
+add_retirement_workspace ws-squash-local-pr "$local_pr_ws" fix/ws-squash-local-pr
+squash_pull "$local_pr_commit" 370 true retirement-squash-stale "$local_pr_commit"
+squash_list retirement-squash-stale ',"registryProject":"frog"' > "$cleanup_out"
+OUT_FILE="$cleanup_out" STALE="$stale_commit" node --no-warnings <<'NODE' \
+  || fail "a local-only project's stale local branch hid origin or merged-PR landing evidence"
+const value = JSON.parse(require('node:fs').readFileSync(process.env.OUT_FILE, 'utf8')).result.structuredContent;
+if (value.landingEvidence.kind !== 'local-branch') process.exit(1);
+const byId = Object.fromEntries(value.workspaces.map(workspace => [workspace.workspace.id, workspace]));
+const origin = byId['ws-squash-origin'];
+if (!origin.retirable || origin.roots[0].pullRequestLanding?.evidence !== 'remote-branch' || origin.roots[0].pullRequestLanding.commit !== process.env.STALE) process.exit(1);
+const pr = byId['ws-squash-local-pr'];
+if (!pr.retirable || pr.roots[0].pullRequestLanding?.pullRequest?.number !== 370) process.exit(1);
+NODE
+pass "fm-playbot-lanes: a local-only project's stale local branch yields to origin's branch and merged-PR evidence"
+
+# A workspace whose HEAD is not ahead of the landing branch never asks GitHub.
+calls_before=$(wc -l < "$squash_pulls/calls")
+squash_list retirement-squash-stale ',"workspace":"ws-squash-origin"' > "$cleanup_out"
+calls_after=$(wc -l < "$squash_pulls/calls")
+OUT_FILE="$cleanup_out" node --no-warnings <<'NODE' || fail "the remote-evidence check of a landed workspace failed"
+const value = JSON.parse(require('node:fs').readFileSync(process.env.OUT_FILE, 'utf8')).result.structuredContent;
+const root = value.workspaces[0].roots[0];
+if (!value.workspaces[0].retirable || root.commitsAhead.length !== 0 || root.pullRequestLanding !== null) process.exit(1);
+NODE
+[ "$calls_before" = "$calls_after" ] || fail "a workspace without unlanded commits queried GitHub"
+pass "fm-playbot-lanes: merged-PR lookup runs only for commits ahead of the landing branch"
+
+rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
+SQUASH_PULLS="$squash_pulls" PATH="$squash_bin:$PATH" cleanup_retire ws-squash-head retirement-squash-landing > "$cleanup_out"
+OUT_FILE="$cleanup_out" AUDIT_FILE="$PLAYBOT_LANES_STATE_DIR/workspace-retirements.jsonl" node --no-warnings <<'NODE' \
+  || fail "a squash-merged workspace did not retire with its merged PR in the audit"
+const fs = require('node:fs');
+const value = JSON.parse(fs.readFileSync(process.env.OUT_FILE, 'utf8')).result.structuredContent;
+if (!value.deleted || !value.postActionComplete) process.exit(1);
+const audit = fs.readFileSync(process.env.AUDIT_FILE, 'utf8').trim().split('\n').map(JSON.parse).at(-1);
+if (audit.workspace.id !== 'ws-squash-head') process.exit(1);
+if (audit.verifiedLandingCommits[0].landedThrough?.pullRequest?.number !== 365) process.exit(1);
+NODE
+pass "fm-playbot-lanes: retirement audit records the merged PR that landed a squash-merged workspace"
+git -C "$FIXTURE_ROOT/worker" config --unset "url.$worker_origin_url.insteadOf"
+git -C "$FIXTURE_ROOT/worker" config remote.origin.url "$worker_origin_url"
+FIXTURE_ROOT="$FIXTURE_ROOT" node --no-warnings <<'NODE' || fail "could not remove the squash fixture workspaces"
+const path = require('node:path');
+const { DatabaseSync } = require('node:sqlite');
+const db = new DatabaseSync(path.join(process.env.FIXTURE_ROOT, 'desktop', 'playbot.db'));
+db.prepare("DELETE FROM workspace_roots WHERE workspace_id LIKE 'ws-squash-%'").run();
+db.prepare("DELETE FROM workspaces WHERE id LIKE 'ws-squash-%'").run();
+db.close();
+NODE
+for squash_ws in "$FIXTURE_ROOT"/worker/.worktrees/ws-squash-*; do
+  [ -d "$squash_ws" ] && git -C "$FIXTURE_ROOT/worker" worktree remove --force "$squash_ws" >/dev/null
+done
+
 # The envelope below was captured from a fresh Playbot 0.117.0 chat. Its ids
 # and workspace path are sanitized in the fixture; the server overlays live
 # fixture state so each tool still exercises its public interface and IPC path.

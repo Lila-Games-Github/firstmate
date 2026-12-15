@@ -1065,6 +1065,19 @@ ok - fm-playbot-lanes: large orphan evidence is bounded, complete, and checked b
 FM_TEST_SUMMARY total=2 failed=0 skipped_gate=0 duration_ms=445872
 ```
 
+### Squash-merged landing evidence (2026-12-15)
+
+With Node v26.7.0, `bash tests/fm-playbot-lanes.test.sh` passed every check.
+The fixture names the worker remote as a GitHub URL that Git rewrites to the local bare remote, and a `gh-axi` stub runs the tool's own jq filter over GitHub-shaped commit-to-pull-request answers.
+It proves a merged pull request ending at the workspace head lands squash-merged commits and reaches the retirement audit, while a later local commit, an unmerged pull request, another base, another repository, and a failed lookup still block; a stale `local-only` branch yields to origin's branch; and a root with no ahead commits makes no GitHub call.
+
+```text
+ok - fm-playbot-lanes: a merged PR ending at the workspace HEAD lands squash-merged commits; later, unmerged, unrelated, and unreadable PR evidence still blocks
+ok - fm-playbot-lanes: a local-only project's stale local branch yields to origin's branch and merged-PR evidence
+ok - fm-playbot-lanes: merged-PR lookup runs only for commits ahead of the landing branch
+ok - fm-playbot-lanes: retirement audit records the merged PR that landed a squash-merged workspace
+```
+
 ## Read-only Playbot engine readiness
 
 On 2026-09-28, Node v26.7.0 and Playbot 0.117.0 exercised `get_engine_readiness` through the live lane executable without activating a project, resuming a chat, or invoking an engine command.
