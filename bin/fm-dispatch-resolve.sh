@@ -229,15 +229,23 @@ case "$BRIEF_REAL" in
   *) die "brief must be $HOME_REAL/data/<task>/brief.md for decision recording" ;;
 esac
 case "$TASK_ID" in */*|'') die "brief has invalid task identity" ;; esac
+BRIEF_SNAPSHOT=$(mktemp) || die "mktemp failed"
+EVIDENCE_SNAPSHOT=''
+trap 'rm -f "$RULES" "$BRIEF_SNAPSHOT" "$EVIDENCE_SNAPSHOT"' EXIT
+cp "$BRIEF" "$BRIEF_SNAPSHOT" || die "could not snapshot brief: $BRIEF"
+if [ -n "$EVIDENCE_FILE" ]; then
+  EVIDENCE_SNAPSHOT=$(mktemp) || die "mktemp failed"
+  printf '%s\n' "$EVIDENCE" > "$EVIDENCE_SNAPSHOT"
+fi
 
 record_decision() {
   local result_file
   result_file=$(mktemp) || die "mktemp failed"
   printf '%s\n' "$1" > "$result_file"
-  if [ -n "$EVIDENCE_FILE" ] && [ "${2:-}" != error ]; then
-    python3 "$SCRIPT_DIR/fm-routing-decision.py" write --home "$FM_HOME" --task "$TASK_ID" --brief "$BRIEF" --config "$RULES" --record "$FM_HOME/data/$TASK_ID/routing-decision.json" --result "$result_file" --evidence "$EVIDENCE_FILE" || die "decision record write failed"
+  if [ -n "$EVIDENCE_SNAPSHOT" ] && [ "${2:-}" != error ]; then
+    python3 "$SCRIPT_DIR/fm-routing-decision.py" write --home "$FM_HOME" --task "$TASK_ID" --brief "$BRIEF_SNAPSHOT" --config "$RULES" --record "$FM_HOME/data/$TASK_ID/routing-decision.json" --result "$result_file" --evidence "$EVIDENCE_SNAPSHOT" || die "decision record write failed"
   else
-    python3 "$SCRIPT_DIR/fm-routing-decision.py" write --home "$FM_HOME" --task "$TASK_ID" --brief "$BRIEF" --config "$RULES" --record "$FM_HOME/data/$TASK_ID/routing-decision.json" --result "$result_file" || die "decision record write failed"
+    python3 "$SCRIPT_DIR/fm-routing-decision.py" write --home "$FM_HOME" --task "$TASK_ID" --brief "$BRIEF_SNAPSHOT" --config "$RULES" --record "$FM_HOME/data/$TASK_ID/routing-decision.json" --result "$result_file" || die "decision record write failed"
   fi
   rm -f "$result_file"
 }
@@ -258,10 +266,10 @@ fi
 
 RESP_FILE=$(mktemp) || die "mktemp failed"
 QUOTA=$(mktemp) || { rm -f "$RESP_FILE"; die "mktemp failed"; }
-trap 'rm -f "$RULES" "$RESP_FILE" "$QUOTA"' EXIT
+trap 'rm -f "$RULES" "$BRIEF_SNAPSHOT" "$EVIDENCE_SNAPSHOT" "$RESP_FILE" "$QUOTA"' EXIT
 LAT_MS=null
 command -v curl >/dev/null 2>&1 || emit_error "curl not installed"
-  REQUEST=$(jq -n --rawfile brief "$BRIEF" --arg project "$PROJECT" --arg model "$TS_MODEL" \
+  REQUEST=$(jq -n --rawfile brief "$BRIEF_SNAPSHOT" --arg project "$PROJECT" --arg model "$TS_MODEL" \
     --arg none_criterion "$DEFAULT_WHEN" --slurpfile rules "$RULES" '
     ($rules[0]) as $cfg |
     ($cfg.rules | map({key: .id, value: .when}) | from_entries) as $criteria |

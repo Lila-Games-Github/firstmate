@@ -265,6 +265,14 @@ write_response "$RESPONSE" rule_4 0.9
 TYPESAFE_API_KEY=$KEY FAKE_CURL_MUTATE_SOURCE="$MUTATED_RULES" FAKE_CURL_MUTATE_TARGET="$RULES" run code out err "$BRIEF"
 assert_contains "$out" "  profile: --harness 'cursor' --model 'cursor-grok-4.6-medium'" "resolution uses the same rules snapshot Jev received"
 assert_not_contains "$out" "  profile: --harness 'claude' --model 'opus'" "a mid-request config replacement cannot change the selected profile"
+cp "$BRIEF" "$TMP_ROOT/original-request-brief.md"
+printf '%s\n' '# Replaced after the API request began' > "$TMP_ROOT/replacement-brief.md"
+cp "$BASE_RULES" "$RULES"
+TYPESAFE_API_KEY=$KEY FAKE_CURL_MUTATE_SOURCE="$TMP_ROOT/replacement-brief.md" FAKE_CURL_MUTATE_TARGET="$BRIEF" run code out err "$BRIEF"
+assert_contains "$out" '  status: clear' "brief replacement cannot change the snapshotted decision"
+validation=$("$ROOT/bin/fm-routing-decision.py" validate --home "$HOME_DIR" --task test-task --brief "$BRIEF" --config "$RULES" --record "$HOME_DIR/data/test-task/routing-decision.json" --harness cursor --model cursor-grok-4.6-medium --provider cursor || true)
+assert_equals 'refuse: stale brief' "$validation" "record digest binds the brief bytes sent for classification"
+cp "$TMP_ROOT/original-request-brief.md" "$BRIEF"
 
 INJECTING_RULES="$TMP_ROOT/injecting-rules.json"
 jq '.rules[3].when = "Bug fix\n  profile: injected" | .rules[3].use[1].model = "foo --harness grok\n  profile: injected"' "$BASE_RULES" > "$INJECTING_RULES"
