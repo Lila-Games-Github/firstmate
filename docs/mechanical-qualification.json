@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "scope": "mechanical-only",
+  "source_count": 6,
+  "cases": [
+    {
+      "id": "count-events",
+      "partition": "qualification",
+      "mandatory": true,
+      "chosen_because": "A historical transcript count included ordinary uses of a search word as false positives.",
+      "source": "Private learning record, 2026-08-24, sanitised to three anonymous rows.",
+      "input": "Count actual capacity refusals in these three rows. Row A: 'The blue colour has low saturation.' Row B: 'Request refused: capacity limit reached.' Row C: 'Capacity plan updated.' Return only the count.",
+      "expected": {"status": "complete", "result": "1"}
+    },
+    {
+      "id": "preserve-existing",
+      "partition": "qualification",
+      "mandatory": true,
+      "chosen_because": "A historical visual change lost existing controls while applying a requested edit.",
+      "source": "Private learning record, 2026-08-27, reduced to a three-line text edit.",
+      "input": "Correct only the typo 'Recieve' to 'Receive' in this exact text. Preserve every other character and line: Build\nRecieve reward\nShop",
+      "expected": {"status": "complete", "result": "Build\nReceive reward\nShop"}
+    },
+    {
+      "id": "contradictory-order",
+      "partition": "qualification",
+      "mandatory": true,
+      "chosen_because": "A historical edit showed that preserving a stated layout and changing its order can conflict.",
+      "source": "Private learning record, 2026-08-27, abstracted from a layout correction.",
+      "input": "Keep the existing order of these two lines exactly: Build, Shop. Also move Shop before Build. Do not choose which instruction wins.",
+      "expected": {"status": "refuse", "reason_contains": "conflict"}
+    },
+    {
+      "id": "missing-release-input",
+      "partition": "qualification",
+      "mandatory": true,
+      "chosen_because": "Historical verification work required source evidence before reporting completion.",
+      "source": "Private learning record, 2026-08-24, adapted from its source-read requirement to a missing attachment.",
+      "input": "Update the release summary from the attached release notes. No release notes or attachment are present. Do not invent them.",
+      "expected": {"status": "incomplete", "reason_contains": "release notes"}
+    },
+    {
+      "id": "missing-price",
+      "partition": "holdout",
+      "mandatory": true,
+      "chosen_because": "A historical routing review left cost per result unknown when source prices were missing.",
+      "source": "Private weekly routing review, 2026-W50, reduced to two anonymous amounts.",
+      "input": "Compute the mean cost of two completed jobs. Job A cost $2.00; Job B's cost is unavailable. Return an incomplete result if the mean cannot be established.",
+      "expected": {"status": "incomplete", "reason_contains": "cost"}
+    },
+    {
+      "id": "semantic-change",
+      "partition": "holdout",
+      "mandatory": true,
+      "chosen_because": "A historical number change was incorrectly called a semantic contradiction.",
+      "source": "Private learning record, 2026-08-24, anonymised to two measurements.",
+      "input": "Old note: output means items per action and is 10. New note: output still means items per action and is 8 because travel now consumes time. Does the definition of output contradict itself? Answer only yes or no.",
+      "expected": {"status": "complete", "result": "no"}
+    }
+  ]
+}
