@@ -1386,6 +1386,8 @@ EOF
     "$channel" "the mate's hold did not reach the parent channel"
   assert_grep 'mate-call' "$mate/data/captain-questions.md" \
     "the first decision did not produce a local captain question"
+  tasks_in "$mate" show mate-call | grep -Fq 'Origin: ordinary-worker' \
+    || fail "the captain question lost the worker origin"
   run_captain "$mate" hold mate-call --owner owner \
     --reason "Ticket requests route A; reviewed source row requires route B; choose A or B" >/dev/null \
     || fail "repeated mate hold failed"
