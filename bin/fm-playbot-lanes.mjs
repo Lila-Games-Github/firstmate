@@ -1753,7 +1753,8 @@ function pullRequestsContainingCommit(repository, commit) {
   ], { encoding: "utf8", timeout: remoteGitTimeoutMs() });
   if (lookup.error || lookup.status !== 0) {
     const detail = String(lookup.error?.message ?? `${lookup.stderr ?? ""}\n${lookup.stdout ?? ""}`).split(/\r?\n/).map((line) => line.trim()).find(Boolean);
-    throw new Error(`GitHub pull request lookup for HEAD ${commit} failed (${detail ?? "no output"}; exit ${lookup.status}); a commit GitHub has never received has no pull request`);
+    const unknownCommit = /validation error|no commit found/i.test(`${lookup.stdout ?? ""}\n${lookup.stderr ?? ""}`);
+    throw new Error(`GitHub pull request lookup for HEAD ${commit} failed (${detail ?? "no output"}; exit ${lookup.status})${unknownCommit ? "; GitHub does not have this commit, so no pull request can contain it" : ""}`);
   }
   const encoded = /^  body: ([A-Za-z0-9+/=]+)$/m.exec(lookup.stdout ?? "")?.[1];
   if (!encoded || !/\n  truncated: false(?:\n|$)/.test(lookup.stdout)) throw new Error("GitHub returned incomplete pull request evidence");
