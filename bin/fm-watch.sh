@@ -253,6 +253,15 @@ HEARTBEAT=${FM_HEARTBEAT:-600}        # base seconds between heartbeat scans
 HEARTBEAT_MAX=${FM_HEARTBEAT_MAX:-7200}  # heartbeat backoff cap
 CHECK_INTERVAL=${FM_CHECK_INTERVAL:-300}  # seconds between *.check.sh sweeps
 CHECK_TIMEOUT=${FM_CHECK_TIMEOUT:-30}     # seconds allowed per *.check.sh
+case "$CHECK_TIMEOUT" in ''|*[!0-9]*|0) CHECK_TIMEOUT=30 ;; esac
+# A pass is sliced well below the stale-beacon grace. The reserve covers lock
+# release, process-group cleanup, cursor publication, and signal classification.
+CHECK_SWEEP_BUDGET=${FM_CHECK_SWEEP_BUDGET:-60}
+case "$CHECK_SWEEP_BUDGET" in ''|*[!0-9]*|0) CHECK_SWEEP_BUDGET=60 ;; esac
+if [ "$CHECK_SWEEP_BUDGET" -gt "$((WATCHER_STALE_GRACE / 3))" ]; then
+  CHECK_SWEEP_BUDGET=$((WATCHER_STALE_GRACE / 3))
+fi
+[ "$CHECK_SWEEP_BUDGET" -ge 4 ] || CHECK_SWEEP_BUDGET=4
 HOME_SUMMARY_INTERVAL=${FM_HOME_SUMMARY_INTERVAL:-300}
 case "$HOME_SUMMARY_INTERVAL" in
   ''|*[!0-9]*|0) HOME_SUMMARY_INTERVAL=300 ;;
@@ -1741,9 +1750,9 @@ run_check_process() {
   local c=$1
   shift
   if [ "${FM_CHECK_FORCE_FALLBACK:-0}" != 1 ] && command -v timeout >/dev/null 2>&1; then
-    exec timeout "$CHECK_TIMEOUT" bash "$c" "$@"
+    exec timeout -k 1 "$CHECK_TIMEOUT" bash "$c" "$@"
   elif [ "${FM_CHECK_FORCE_FALLBACK:-0}" != 1 ] && command -v gtimeout >/dev/null 2>&1; then
-    exec gtimeout "$CHECK_TIMEOUT" bash "$c" "$@"
+    exec gtimeout -k 1 "$CHECK_TIMEOUT" bash "$c" "$@"
   else
     # shellcheck disable=SC2016  # single quotes are deliberate: Perl expands its own variables.
     exec perl -e 'my $t = shift; my $owned = shift; my $pid = fork; die "fork failed" unless defined $pid; if (!$pid) { setpgrp(0, 0) unless $owned; exec @ARGV } my $group = $owned ? getpgrp(0) : $pid; my $stop = sub { $SIG{HUP} = $SIG{INT} = $SIG{TERM} = "IGNORE"; kill "TERM", -$group; select undef, undef, undef, 0.2; kill "KILL", -$group; waitpid $pid, 0; exit 124 }; local $SIG{ALRM} = $stop; local $SIG{HUP} = $stop; local $SIG{INT} = $stop; local $SIG{TERM} = $stop; alarm $t; waitpid $pid, 0; exit($? >> 8)' "$CHECK_TIMEOUT" "${FM_CHECK_OWNED_GROUP:-0}" bash "$c" "$@"
@@ -1791,7 +1800,7 @@ fm_active_check_stop() {
 }
 
 run_check_capture() {
-  local pgid
+  local pgid rc=0
   fm_check_output_cleanup
   FM_CHECK_RESULT=
   FM_CHECK_OUTPUT=$(mktemp "$STATE/.fm-check-output.XXXXXX") || return 1
@@ -1806,14 +1815,22 @@ run_check_capture() {
   pgid=$(ps -o pgid= -p "$FM_ACTIVE_CHECK_PID" 2>/dev/null | tr -d '[:space:]')
   trap 'exit 1' HUP INT TERM
   if [ -n "$pgid" ] && [ "$pgid" != "$FM_ACTIVE_CHECK_PGID" ]; then
-    fm_active_check_stop || true
+    fm_active_check_stop || exit 1
     fm_check_output_cleanup
     return 1
   fi
   [ -z "$FM_CHECK_SIGNAL_PENDING" ] || exit 1
-  wait "$FM_ACTIVE_CHECK_PID" 2>/dev/null || true
+  wait "$FM_ACTIVE_CHECK_PID" 2>/dev/null || rc=$?
   FM_ACTIVE_CHECK_PID=
-  fm_active_check_stop || return 1
+  fm_active_check_stop || exit 1
+  if [ "$rc" -ne 0 ]; then
+    fm_check_output_cleanup
+    if [ "$rc" -eq 124 ] || [ "$rc" -eq 137 ]; then
+      triage_log "check command timed out: $1"
+      return 124
+    fi
+    return "$rc"
+  fi
   FM_CHECK_RESULT=$(cat "$FM_CHECK_OUTPUT" 2>/dev/null || true)
   fm_check_output_cleanup
 }
@@ -2269,7 +2286,6 @@ printf '%s\n' "$FM_WATCH_DELIVERY_IDENTITY" > "$WATCH_LOCK/pid-identity" 2>/dev/
 if ! fm_pr_poll_retirement_recover_all "$STATE" "$SCRIPT_DIR/fm-pr-poll.sh"; then
   reason="check: rejected unauthenticated PR poll retirement receipts:$FM_PR_POLL_RETIREMENT_REJECTED"
   fm_wake_append check pr-poll-retirement "$reason" || exit 1
-  touch "$STATE/.last-check"
   wake "$reason"
 fi
 
@@ -2292,12 +2308,14 @@ retire_merged_pr_poll() {  # <id>
 # captures again whatever the outcome: a concurrent re-arm may have published a
 # valid poll instead, and the strict capture decides either way.
 rerecord_device_shifted_pr_poll() {  # <id>
-  local id=$1
+  local id=$1 remaining
   fm_pr_poll_registration_device_shifted "$STATE" "$id" "$SCRIPT_DIR/fm-pr-poll.sh" || return 1
+  remaining=$(check_pass_remaining_seconds) || { triage_log "PR poll re-record budget expired before control lock for $id"; return 1; }
   PR_POLL_CONTROL_LOCK="$STATE/.control-$id.lock"
-  fm_lock_acquire_wait "$PR_POLL_CONTROL_LOCK" || exit 1
+  fm_lock_acquire_wait_bounded "$PR_POLL_CONTROL_LOCK" "$remaining" || { triage_log "PR poll re-record control lock unavailable for $id"; PR_POLL_CONTROL_LOCK=; return 1; }
+  remaining=$(check_pass_remaining_seconds) || { triage_log "PR poll re-record budget expired before publish lock for $id"; pr_poll_control_release; return 1; }
   PR_POLL_PUBLISH_LOCK="$STATE/.pr-poll-publish-$id.lock"
-  fm_lock_acquire_wait "$PR_POLL_PUBLISH_LOCK" || exit 1
+  fm_lock_acquire_wait_bounded "$PR_POLL_PUBLISH_LOCK" "$remaining" || { triage_log "PR poll re-record publish lock unavailable for $id rc=$? remaining=$remaining"; PR_POLL_PUBLISH_LOCK=; pr_poll_control_release; return 1; }
   if fm_pr_poll_registration_rerecord_device "$STATE" "$id" "$SCRIPT_DIR/fm-pr-poll.sh"; then
     triage_log "re-recorded PR poll identity for $id after its state volume device number changed"
   else
@@ -2340,6 +2358,84 @@ landing_auto_land_tick() {
   else
     rm -f "$STATE/.last-landing-auto-error"
   fi
+}
+
+check_clock_ms() {
+  perl -MTime::HiRes=clock_gettime,CLOCK_MONOTONIC -e \
+    'printf "%.0f\n", 1000 * clock_gettime(CLOCK_MONOTONIC)'
+}
+
+check_pass_identity() {  # <check-file>
+  local identity hash
+  if [ ! -f "$1" ] || [ -L "$1" ]; then
+    printf '%s\n' invalid
+    return 0
+  fi
+  identity=$(fm_pr_file_identity "$1") || { printf '%s\n' invalid; return 0; }
+  hash=$(fm_pr_sha256 "$1") || { printf '%s\n' invalid; return 0; }
+  printf '%s:%s\n' "$identity" "$hash"
+}
+
+check_pass_snapshot() {  # atomically publish the pass's ordered identities
+  local path name identity tmp
+  tmp=$(mktemp "$STATE/.check-pass.XXXXXX") || return 1
+  for path in "$STATE"/*.check.sh; do
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    name=${path##*/}
+    identity=$(check_pass_identity "$path") || continue
+    printf '%s\t%s\n' "$name" "$identity" >> "$tmp" || { rm -f "$tmp"; return 1; }
+  done
+  LC_ALL=C sort "$tmp" > "$tmp.sorted" || { rm -f "$tmp" "$tmp.sorted"; return 1; }
+  mv -f "$tmp.sorted" "$STATE/.check-pass" || { rm -f "$tmp" "$tmp.sorted"; return 1; }
+  cp "$STATE/.check-pass" "$STATE/.check-pass-seen" || return 1
+  rm -f "$STATE/.check-pass-added"
+  rm -f "$tmp"
+}
+
+check_pass_prepend_additions() {
+  local path name identity row additions tmp
+  [ -e "$STATE/.check-pass-added" ] && return 0
+  [ -e "$STATE/.check-pass-seen" ] || cp "$STATE/.check-pass" "$STATE/.check-pass-seen" || return 1
+  additions=$(mktemp "$STATE/.check-pass-additions.XXXXXX") || return 1
+  for path in "$STATE"/*.check.sh; do
+    [ -e "$path" ] || [ -L "$path" ] || continue
+    name=${path##*/}
+    identity=$(check_pass_identity "$path") || continue
+    row=$(printf '%s\t%s' "$name" "$identity")
+    grep -Fqx -- "$row" "$STATE/.check-pass-seen" && continue
+    printf '%s\n' "$row" >> "$additions" || { rm -f "$additions"; return 1; }
+  done
+  if [ -s "$additions" ]; then
+    tmp=$(mktemp "$STATE/.check-pass.XXXXXX") || { rm -f "$additions"; return 1; }
+    LC_ALL=C sort "$additions" > "$tmp" || return 1
+    cat "$STATE/.check-pass" >> "$tmp" || return 1
+    mv -f "$tmp" "$STATE/.check-pass" || return 1
+    cat "$additions" >> "$STATE/.check-pass-seen" || return 1
+    touch "$STATE/.check-pass-added"
+  fi
+  rm -f "$additions"
+}
+
+check_pass_advance() {  # retire the handled identity before any wake exits
+  local tmp
+  tmp=$(mktemp "$STATE/.check-pass.XXXXXX") || return 1
+  tail -n +2 "$STATE/.check-pass" > "$tmp" || { rm -f "$tmp"; return 1; }
+  mv -f "$tmp" "$STATE/.check-pass"
+}
+
+check_pass_remaining_seconds() {
+  local now remaining
+  now=$(check_clock_ms) || return 1
+  remaining=$(( (CHECK_SWEEP_DEADLINE - now) / 1000 - 3 ))
+  [ "$remaining" -gt 0 ] || return 1
+  printf '%s\n' "$remaining"
+}
+
+check_command_seconds() {
+  local remaining
+  remaining=$(check_pass_remaining_seconds) || return 1
+  [ "$remaining" -le "$CHECK_TIMEOUT" ] || remaining=$CHECK_TIMEOUT
+  printf '%s\n' "$remaining"
 }
 
 while :; do
@@ -2524,21 +2620,48 @@ while :; do
   # Evaluated BEFORE the signal scan: wake() exits the cycle, so a check placed
   # after the signal scan would be starved whenever a chatty sibling crewmate
   # keeps producing signals - the slow poll (e.g. merge detection) would then
-  # never run until the fleet went quiet. Checks are due only every
-  # CHECK_INTERVAL, so most cycles skip this block and fall straight through.
-  if [ "$(age_of "$STATE/.last-check")" -ge "$CHECK_INTERVAL" ]; then
-    rejected_checks=
-    contribution_check_output=
-    for c in "$STATE"/*.check.sh; do
-      [ -e "$c" ] || continue
+  # never run until the fleet went quiet. New passes are due every
+  # CHECK_INTERVAL; unfinished passes resume on the next cycle.
+  if [ -e "$STATE/.check-pass" ] || [ "$(age_of "$STATE/.last-check")" -ge "$CHECK_INTERVAL" ]; then
+    CHECK_SWEEP_START=$(check_clock_ms) || exit 1
+    CHECK_SWEEP_DEADLINE=$((CHECK_SWEEP_START + CHECK_SWEEP_BUDGET * 1000))
+    [ -e "$STATE/.check-pass" ] || check_pass_snapshot || exit 1
+    check_pass_prepend_additions || exit 1
+    check_sweep_run=0
+    while [ -s "$STATE/.check-pass" ]; do
+      check_remaining=$(check_pass_remaining_seconds) || break
+      IFS=$'\t' read -r check_name check_identity < "$STATE/.check-pass"
+      c="$STATE/$check_name"
+      if { [ ! -e "$c" ] && [ ! -L "$c" ]; } \
+        || [ "$(check_pass_identity "$c" 2>/dev/null || true)" != "$check_identity" ]; then
+        check_pass_advance || exit 1
+        continue
+      fi
+      if [ "$check_identity" = invalid ]; then
+        reason="check: rejected unauthenticated state checks: $c"
+        fm_wake_append check unauthenticated-state-checks "$reason" || exit 1
+        check_pass_advance || exit 1
+        triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$(wc -l < "$STATE/.check-pass")"
+        wake "$reason"
+      fi
+      check_sweep_run=$((check_sweep_run + 1))
       is_pr_poll=0
+      contribution_check_output=
       if [ "$(basename "$c")" = x-watch.check.sh ]; then
         if fmx_poll_shim_valid "$c" "$FM_HOME" "$FM_ROOT" \
           && [ -f "$FM_ROOT/bin/fm-x-poll.sh" ] && [ ! -L "$FM_ROOT/bin/fm-x-poll.sh" ]; then
-          FM_HOME="$FM_HOME" run_check_capture "$FM_ROOT/bin/fm-x-poll.sh" || exit 1
+          check_command=$(check_command_seconds) || break
+          FM_HOME="$FM_HOME" CHECK_TIMEOUT="$check_command" run_check_capture "$FM_ROOT/bin/fm-x-poll.sh" || {
+            check_pass_advance || exit 1
+            continue
+          }
           out=$FM_CHECK_RESULT
         else
-          rejected_checks="$rejected_checks $c"
+          reason="check: rejected unauthenticated state checks: $c"
+          fm_wake_append check unauthenticated-state-checks "$reason" || exit 1
+          check_pass_advance || exit 1
+          triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$(wc -l < "$STATE/.check-pass")"
+          wake "$reason"
           continue
         fi
       else
@@ -2553,27 +2676,64 @@ while :; do
           path=$FM_PR_POLL_SNAPSHOT_PATH
           number=$FM_PR_POLL_SNAPSHOT_NUMBER
           PR_POLL_CONTROL_LOCK="$STATE/.control-$id.lock"
-          fm_lock_acquire_wait "$PR_POLL_CONTROL_LOCK" || exit 1
+          if ! fm_lock_acquire_wait_bounded "$PR_POLL_CONTROL_LOCK" "$check_remaining"; then
+            PR_POLL_CONTROL_LOCK=
+            check_pass_advance || exit 1
+            continue
+          fi
           if ! fm_pr_poll_snapshot_matches "$STATE" "$id" "$SCRIPT_DIR/fm-pr-poll.sh"; then
             pr_poll_control_release || exit 1
             triage_log "PR poll for $id changed before its validated check; skipping the stale snapshot"
+            check_pass_advance || exit 1
             continue
           fi
-          run_check_capture "$SCRIPT_DIR/fm-pr-poll.sh" --validated \
-            "$provider" "$url" "$host" "$path" "$number" || exit 1
+          check_command=$(check_command_seconds) || {
+            pr_poll_control_release || exit 1
+            check_pass_advance || exit 1
+            continue
+          }
+          if ! CHECK_TIMEOUT="$check_command" run_check_capture "$SCRIPT_DIR/fm-pr-poll.sh" --validated \
+            "$provider" "$url" "$host" "$path" "$number"; then
+            pr_poll_control_release || exit 1
+            check_pass_advance || exit 1
+            continue
+          fi
           out=$FM_CHECK_RESULT
           if [ "$provider" = github ] && [ "$out" != merged ]; then
-            FM_HOME="$FM_HOME" run_check_capture "$SCRIPT_DIR/fm-pr-wait.sh" "$STATE" "$id" "$url" || exit 1
+            check_command=$(check_command_seconds) || {
+              pr_poll_control_release || exit 1
+              check_pass_advance || exit 1
+              continue
+            }
+            if ! FM_HOME="$FM_HOME" CHECK_TIMEOUT="$check_command" run_check_capture "$SCRIPT_DIR/fm-pr-wait.sh" "$STATE" "$id" "$url"; then
+              pr_poll_control_release || exit 1
+              check_pass_advance || exit 1
+              continue
+            fi
             out=$FM_CHECK_RESULT
           fi
         elif fm_custom_check_snapshot_prepare "$STATE" "$id"; then
           custom_snapshot=$FM_CUSTOM_CHECK_SNAPSHOT
-          run_check_capture "$custom_snapshot" || exit 1
+          if [ "$(check_pass_identity "$c" 2>/dev/null || true)" != "$check_identity" ]; then
+            fm_custom_check_snapshot_cleanup
+            check_pass_advance || exit 1
+            continue
+          fi
+          check_command=$(check_command_seconds) || { fm_custom_check_snapshot_cleanup; break; }
+          if ! CHECK_TIMEOUT="$check_command" run_check_capture "$custom_snapshot"; then
+            fm_custom_check_snapshot_cleanup
+            check_pass_advance || exit 1
+            continue
+          fi
           out=$FM_CHECK_RESULT
           fm_custom_check_snapshot_cleanup
         else
           fm_custom_check_snapshot_cleanup
-          rejected_checks="$rejected_checks $c"
+          reason="check: rejected unauthenticated state checks: $c"
+          fm_wake_append check unauthenticated-state-checks "$reason" || exit 1
+          check_pass_advance || exit 1
+          triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$(wc -l < "$STATE/.check-pass")"
+          wake "$reason"
           continue
         fi
       fi
@@ -2594,6 +2754,10 @@ EOF
           if [ -n "$contribution_check_diagnostics" ]; then
             out=${contribution_check_diagnostics%$'\n'}
           elif [ -n "$contribution_check_output" ]; then
+            fm_wake_append check contributions "$contribution_check_output" || exit 1
+            check_pass_advance || exit 1
+            triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$(wc -l < "$STATE/.check-pass")"
+            wake "$contribution_check_output"
             continue
           fi
         fi
@@ -2634,34 +2798,48 @@ EOF
           fi
           retire_merged_pr_poll "$id"
           pr_poll_control_release || exit 1
-          touch "$STATE/.last-check"
+          check_pass_advance || exit 1
           if [ "$FM_MERGE_OUTCOME_ALREADY_RECORDED" = true ]; then
             triage_log "absorbed duplicate merged PR poll result for $id"
             continue
           fi
+          triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$(wc -l < "$STATE/.check-pass")"
           wake "$reason"
         fi
         pr_poll_control_release || exit 1
+        [ -z "$contribution_check_output" ] \
+          || fm_wake_append check contributions "$contribution_check_output" || exit 1
         fm_wake_append check "$c" "$reason" "$check_subject" "$check_facts" || exit 1
+        check_pass_advance || exit 1
         if [ "$FM_WAKE_ENQUEUED" = false ]; then
           triage_log "folded tracked waiting check for $check_subject"
+          if [ -n "$contribution_check_output" ]; then
+            triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$(wc -l < "$STATE/.check-pass")"
+            wake "$contribution_check_output"
+          fi
           continue
         fi
         reason=$FM_WAKE_ENQUEUED_PAYLOAD
-        touch "$STATE/.last-check"
+        triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$(wc -l < "$STATE/.check-pass")"
+        [ -z "${contribution_check_output:-}" ] || reason="${reason}"$'\n'"${contribution_check_output}"
         wake "$reason"
       fi
       pr_poll_control_release || exit 1
+      check_pass_advance || exit 1
     done
-    if [ -n "$rejected_checks" ]; then
-      reason="check: rejected unauthenticated state checks:$rejected_checks"
-      fm_wake_append check unauthenticated-state-checks "$reason" || exit 1
-      touch "$STATE/.last-check"
-      wake "$reason"
-    fi
-    touch "$STATE/.last-check"
-    if [ -n "$contribution_check_output" ]; then
-      wake "$contribution_check_output"
+    check_sweep_deferred=$(wc -l < "$STATE/.check-pass")
+    triage_log "check sweep duration_ms=$(($(check_clock_ms) - CHECK_SWEEP_START)) run=$check_sweep_run deferred=$check_sweep_deferred"
+    if [ "$check_sweep_deferred" -eq 0 ]; then
+      # New or replaced checks get a fresh pass immediately, not another interval.
+      check_seen_before=$(mktemp "$STATE/.check-pass-seen.XXXXXX") || exit 1
+      cp "$STATE/.check-pass-seen" "$check_seen_before" || exit 1
+      check_pass_snapshot || exit 1
+      LC_ALL=C sort -u "$check_seen_before" > "$check_seen_before.sorted" || exit 1
+      if cmp -s "$STATE/.check-pass" "$check_seen_before.sorted"; then
+        touch "$STATE/.last-check"
+        rm -f "$STATE/.check-pass" "$STATE/.check-pass-seen"
+      fi
+      rm -f "$check_seen_before" "$check_seen_before.sorted"
     fi
   fi
 
