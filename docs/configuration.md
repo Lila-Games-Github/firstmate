@@ -687,7 +687,7 @@ An enabled policy has this schema:
   "schema": 1,
   "enabled": true,
   "mechanical_profiles": [{"rule_id": "stable-mechanical-rule", "profile_index": 0, "scope": "mechanical-only"}],
-  "eligible": [{"provider": "approved-provider", "account": "approved-account"}],
+  "eligible": [{"provider": "codex", "account": "approved-account"}],
   "max_evaluation_usd": 1.0,
   "min_interval_days": 7,
   "probation_days": 14
@@ -695,7 +695,12 @@ An enabled policy has this schema:
 ```
 
 The captain must authorize the specific rule IDs, profile indices, scope, provider accounts, spend ceiling, and review frequency before the policy is enabled.
+Eligible providers may be `codex`, `claude`, `playbot`, or `openrouter`.
 The qualification runner accepts `--provider` and `--account` to record which approved account paid for the trial; results without both cannot be adopted.
+For Codex, Claude, and Playbot, each transport response supplies `model` and `usage` with nonnegative integer `input_tokens`, `cached_input_tokens`, `cache_write_tokens`, and `output_tokens`, including zeros for unused categories; Claude also supplies `cache_write_1h_tokens`.
+Codex and Playbot input counts include cached input, and Playbot input counts also include cache writes; Claude input counts exclude both.
+The runner prices each call with that model's entry in `bin/fm-routing-prices.json` and records the entry's `as_of` date in the trial result, using the table's `as_of` when the entry has none.
+A missing model price or token count interrupts the trial with a named reason; OpenRouter continues to use transport-reported USD.
 Its `--max-usd` ceiling and observed spend must both fit the policy ceiling, and every mandatory case must have completed before a recommendation can be considered.
 Run `python3 bin/fm-model-adopt.py review --home <home> --result <trial-result.json> --rule <stable-rule-id>` after reviewing the result.
 An authorized mechanical profile changes only its selected `use` entry, even when other entries share the old model.

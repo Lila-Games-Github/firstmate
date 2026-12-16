@@ -1574,8 +1574,8 @@ test_bootstrap_rereads_after_partial_propagation() {
   log="$w/boot-prop-partial.tmux.log"
 
   out=$(run_bootstrap "$w" "$log")
-  assert_contains "$out" "SECONDMATE_SYNC: secondmate sm: skipped: inheritance failed" \
-    "partial bootstrap propagation did not remain diagnostic"
+  assert_not_contains "$out" "SECONDMATE_SYNC: secondmate sm: skipped: inheritance failed" \
+    "a malformed shared rule must not fail unrelated config propagation"
   [ "$(cat "$w/sm/config/crew-dispatch.json")" = '{"default":{"harness":"codex"}}' ] \
     || fail "partial bootstrap propagation did not retain the completed config write"
   instruction=$(reread_instruction_path "$w/sm") || fail "partial bootstrap reread instruction missing"
@@ -1741,11 +1741,13 @@ test_config_push_rereads_after_partial_propagation() {
   err="$w/config-push-partial.err"
 
   out=$(run_config_push "$w" "$log" 2>"$err"); status=$?
-  expect_code 1 "$status" "partial propagation should remain non-zero"
+  expect_code 0 "$status" "invalid shared rules should not fail unrelated config propagation"
   assert_contains "$out" "crew-dispatch.json: pushed" \
     "partial propagation did not report the completed config item"
-  assert_contains "$out" "data/captain-shared.md: error" \
-    "partial propagation did not report the failed shared item"
+  assert_contains "$out" "data/captain-shared.md: skipped" \
+    "partial propagation did not report the skipped shared item"
+  assert_contains "$(cat "$err")" "primary source header missing required main-authoritative warning" \
+    "partial propagation did not explain the invalid shared header"
   assert_contains "$out" "config-reread: sent" \
     "partial propagation lost the completed config reread"
   [ "$(cat "$w/sm/config/crew-dispatch.json")" = '{"default":{"harness":"codex"}}' ] \

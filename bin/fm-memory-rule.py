@@ -15,6 +15,7 @@ Legacy prose outside these headings is preserved but is not a checked rule.
 The sheet command requires every nonblank line after its approved revision
 marker to belong to a valid owner instruction; it refuses notes and prose.
 All commands are read-only. A malformed claimed instruction fails closed.
+Diagnostics identify the physical source line for malformed rule content.
 """
 
 import argparse
@@ -49,11 +50,14 @@ def entries(path, sheet=False):
         )
         if any(line.strip() and not line.startswith(allowed) for line in header):
             raise Invalid(f"{path}: unquoted content before sheet marker")
+        first_line = markers[0] + 2
         lines = lines[markers[0] + 1 :]
+    else:
+        first_line = 1
     parsed = []
     current = None
     seen = set()
-    for number, line in enumerate(lines, 1):
+    for number, line in enumerate(lines, first_line):
         match = HEADING.fullmatch(line)
         if match:
             if current:
@@ -74,7 +78,7 @@ def entries(path, sheet=False):
                 if sheet:
                     raise Invalid(f"{path}:{number}: unquoted sheet content")
             elif line.strip():
-                current[2].append(line)
+                current[2].append((line, number))
         elif sheet and line.strip():
             raise Invalid(f"{path}:{number}: unquoted sheet content")
     if current:
@@ -84,21 +88,22 @@ def entries(path, sheet=False):
         if kind == "Memory note":
             continue
         if len(body) != 3:
-            raise Invalid(f"{path}:{number}: owner instruction needs three labelled parts")
-        original = ORIGINAL.fullmatch(body[0])
+            failing_line = body[3][1] if len(body) > 3 else number
+            raise Invalid(f"{path}:{failing_line}: owner instruction needs three labelled parts")
+        original = ORIGINAL.fullmatch(body[0][0])
         if not original or (original.group(3), original.group(5)) not in (("\"", "\""), ("“", "”")):
-            raise Invalid(f"{path}:{number}: original words need a dated quote and transcript reference")
+            raise Invalid(f"{path}:{body[0][1]}: original words need a dated quote and transcript reference")
         try:
             date.fromisoformat(original.group(1))
         except ValueError as exc:
-            raise Invalid(f"{path}:{number}: invalid source date") from exc
+            raise Invalid(f"{path}:{body[0][1]}: invalid source date") from exc
         words = original.group(4).strip()
         if not words:
-            raise Invalid(f"{path}:{number}: empty source quote")
-        if not body[1].startswith("Session interpretation: ") or not body[1][24:].strip():
-            raise Invalid(f"{path}:{number}: session interpretation required")
-        if not body[2].startswith("Application: ") or not body[2][13:].strip():
-            raise Invalid(f"{path}:{number}: application required")
+            raise Invalid(f"{path}:{body[0][1]}: empty source quote")
+        if not body[1][0].startswith("Session interpretation: ") or not body[1][0][24:].strip():
+            raise Invalid(f"{path}:{body[1][1]}: session interpretation required")
+        if not body[2][0].startswith("Application: ") or not body[2][0][13:].strip():
+            raise Invalid(f"{path}:{body[2][1]}: application required")
         rules.append((key, words, original.group(1), original.group(2)))
     return rules
 

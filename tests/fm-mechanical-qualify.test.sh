@@ -69,6 +69,7 @@ run_trial() {
   local candidate=$1 budget=$2 output=$3
   python3 "$SCRIPT" run --cases "$SUITE" --transport "$LAB/transport" \
     --incumbent incumbent --candidate "$candidate" --max-usd "$budget" \
+    --provider openrouter \
     --max-call-usd .05 --max-seconds 60 --min-improvement 20 --min-sample 6 \
     --output "$output" > "$output.stdout"
 }
@@ -159,4 +160,80 @@ python3 "$SCRIPT" run --cases "$LAB/openrouter-clean.json" --transport "$LAB/tra
   --output "$LAB/openrouter-clean-result.json" > "$LAB/openrouter-clean.stdout"
 check "$LAB/openrouter-clean-result.json" do-not-recommend
 
-printf 'PASS: mandatory failure, budget gates, named bad case, and OpenRouter credential preflight\n'
+cat > "$LAB/token-transport" <<EOF
+#!/usr/bin/env python3
+import json, sys
+request = json.load(sys.stdin)
+provider, side = request["profile"].split(":")
+fixture = json.load(open("$ROOT/tests/fixtures/mechanical-token-usage.json", encoding="utf-8"))
+suite = json.load(open("$SUITE", encoding="utf-8"))
+expected = next(case["expected"] for case in suite["cases"] if case["id"] == request["case_id"])
+record = fixture["providers"][provider]
+response = {"status": expected["status"], "result": expected.get("result", ""),
+            "reason": expected.get("reason_contains", ""), "model": record["model"],
+            "usage": record[side] if side in record else record["candidate"]}
+if side == "missing-price":
+    response["model"] = fixture["missing_price_model"]
+if side == "missing-tokens":
+    response["usage"] = {"input_tokens": 1000}
+print(json.dumps(response))
+EOF
+chmod +x "$LAB/token-transport"
+
+python3 - "$ROOT/tests/fixtures/mechanical-token-usage.json" <<'PY'
+import json, sys
+fixture = json.load(open(sys.argv[1], encoding="utf-8"))
+assert fixture["source_count"] == len(fixture["providers"]) == 3
+PY
+for provider in codex claude playbot; do
+  python3 "$SCRIPT" run --cases "$SUITE" --transport "$LAB/token-transport" \
+    --incumbent "$provider:incumbent" --candidate "$provider:candidate" \
+    --provider "$provider" --account fixture --max-usd 1 --max-call-usd .1 \
+    --max-seconds 60 --min-improvement 20 --min-sample 6 \
+    --output "$LAB/$provider.json" > "$LAB/$provider.stdout"
+  python3 - "$LAB/$provider.json" "$provider" <<'PY'
+import json, math, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+provider = sys.argv[2]
+assert r["recommendation"] == "recommend" and r["completed_calls"] == 12, r
+assert r["source_count"] == r["observed_case_count"] == len(r["cases"]) == 6, r
+per_call = {"codex": (0.00805, 0.004025), "claude": (0.0704, 0.0352),
+            "playbot": (0.009175, 0.0045875)}[provider]
+for row in r["cases"]:
+    for side, expected_usd in zip(("incumbent", "candidate"), per_call):
+        call = row[side]
+        assert call["price_as_of"] == "2026-12-08" and call["model"] and call["usage"]
+        assert math.isclose(call["usd"], expected_usd) and call["usd"] <= r["criteria"]["max_call_usd"]
+assert math.isclose(r["spent_usd"], sum(row[side]["usd"] for row in r["cases"] for side in ("incumbent", "candidate")))
+PY
+done
+
+python3 "$SCRIPT" run --cases "$SUITE" --transport "$LAB/token-transport" \
+  --incumbent claude:incumbent --candidate claude:candidate \
+  --provider claude --account fixture --max-usd 1 --max-call-usd .06 \
+  --max-seconds 60 --min-improvement 20 --min-sample 6 \
+  --output "$LAB/priced-overrun.json" > "$LAB/priced-overrun.stdout"
+python3 - "$LAB/priced-overrun.json" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1], encoding="utf-8"))
+assert r["recommendation"] == "inconclusive" and r["completed_calls"] == 1
+assert "overrun" in r["reason"] and r["cases"][0]["incumbent"]["usd"] == 0.0704
+PY
+
+for bad in missing-price missing-tokens; do
+  python3 "$SCRIPT" run --cases "$SUITE" --transport "$LAB/token-transport" \
+    --incumbent codex:incumbent --candidate "codex:$bad" \
+    --provider codex --account fixture --max-usd 1 --max-call-usd .1 \
+    --max-seconds 60 --min-improvement 20 --min-sample 6 \
+    --output "$LAB/$bad.json" > "$LAB/$bad.stdout"
+done
+python3 - "$LAB/missing-price.json" "$LAB/missing-tokens.json" <<'PY'
+import json, sys
+price, tokens = (json.load(open(path, encoding="utf-8")) for path in sys.argv[1:])
+assert price["recommendation"] == tokens["recommendation"] == "inconclusive"
+assert "unpriced-model: price entry unavailable" in price["reason"]
+assert "cached_input_tokens token count unavailable" in tokens["reason"]
+assert price["completed_calls"] == tokens["completed_calls"] == 1
+PY
+
+printf 'PASS: six authoritative cases, three token fixtures, OpenRouter credential preflight, missing price and usage refusals, budget and overrun\n'

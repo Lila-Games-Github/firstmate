@@ -23,6 +23,9 @@
 # It also pushes
 # the one primary-authoritative shared captain-preference file,
 # data/captain-shared.md, into each secondmate home's data/ as a read-only copy.
+# Malformed claimed rules or approved sheets are skipped with the validator's
+# source line so a bad edit preserves the last valid downstream copy without
+# blocking unrelated inherited items or dispatch.
 #
 # Usage: . bin/fm-config-inherit-lib.sh   (no FM_* setup required)
 #
@@ -228,6 +231,19 @@ shared_captain_header_valid() {
   case "$head" in *"marked status"*|*"document pointer"*) ;; *) return 1 ;; esac
 }
 
+# Validate the claimed instructions before a shared file can replace an
+# inherited copy. Approved sheets use the stricter startup sheet contract;
+# legacy unapproved preference prose remains valid outside claimed rules.
+shared_captain_rules_valid() {
+  local src=$1 command=check script_dir
+  script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 1
+  if grep -q '^<!-- fm-working-rules revision=' "$src"; then
+    command=sheet
+  fi
+  FM_SHARED_CAPTAIN_RULE_ERROR=$("$script_dir/fm-memory-rule.py" "$command" "$src" 2>&1) && return 0
+  return 1
+}
+
 shared_captain_dir_safe() {
   local dir=$1
   [ -n "$dir" ] || return 1
@@ -342,9 +358,15 @@ propagate_shared_captain_preferences() {
     fi
     if ! shared_captain_header_valid "$src"; then
       reason="primary source header missing required main-authoritative warning"
-      warn_inheritable_config_error "$FM_SHARED_CAPTAIN_REL" "$src" "$reason"
-      record_inheritable_config_result "$FM_SHARED_CAPTAIN_REL" error "$reason"
-      return 1
+      warn_inheritable_config_skip "$FM_SHARED_CAPTAIN_REL" "$dest_data" "$reason"
+      record_inheritable_config_result "$FM_SHARED_CAPTAIN_REL" skipped "$reason"
+      return 0
+    fi
+    if ! shared_captain_rules_valid "$src"; then
+      reason="invalid primary rules: $FM_SHARED_CAPTAIN_RULE_ERROR"
+      warn_inheritable_config_skip "$FM_SHARED_CAPTAIN_REL" "$dest_data" "$reason"
+      record_inheritable_config_result "$FM_SHARED_CAPTAIN_REL" skipped "$reason"
+      return 0
     fi
     src_hash=$(fm_inherit_sha256 "$src") || {
       reason="failed to hash primary source"
