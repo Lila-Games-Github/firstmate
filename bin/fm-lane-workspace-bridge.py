@@ -26,9 +26,11 @@ for `lookup REQUEST_ID`.
 import hashlib
 import fcntl
 import json
+import math
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import time
@@ -39,9 +41,12 @@ TASK = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 OPS = {"base-check", "addon-guard", "uid-collisions", "test-service", "landing-queue", "ensure-agents"}
 MAX_FILE = 64 * 1024 * 1024
 # The 6 Dec daily lessons report measured bridge answer latency at 419-904 s.
-# Keep the finite guard above that range; farm submission has no local deadline.
+# Keep the existing guard for other operations; submit has its own bound below.
 COMMAND_TIMEOUT = 1200
 REQUEST_WAIT = float(os.environ.get("FM_LANE_REQUEST_WAIT", "360"))
+# The controller must answer before the caller's 360-second local wait.
+# This covers the status preflight, remote push, and gateway acknowledgement.
+SUBMIT_ACK_LIMIT = float(os.environ.get("FM_LANE_SUBMIT_ACK_LIMIT", "300"))
 
 
 def fail(message):
@@ -63,6 +68,18 @@ def atomic(path, data):
     temp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     temp.write_bytes(data)
     os.replace(temp, path)
+
+
+def read_response(path):
+    plain_file(path)
+    try:
+        result = json.loads(path.read_text())
+    except json.JSONDecodeError as exc:
+        fail(f"invalid lane answer file {path.name}: {exc}")
+    if (not isinstance(result, dict) or type(result.get("code")) is not int
+            or not isinstance(result.get("output"), str)):
+        fail(f"invalid lane answer file {path.name}: expected code and output")
+    return result
 
 
 def safe_destination(base, relative):
@@ -131,8 +148,7 @@ def request(box, op, args):
     deadline = time.monotonic() + REQUEST_WAIT
     while time.monotonic() < deadline:
         if response.exists():
-            plain_file(response)
-            result = json.loads(response.read_text())
+            result = read_response(response)
             (box / "requests" / f"{ident}.json").unlink(missing_ok=True)
             response.unlink()
             print(result.get("output", ""), end="")
@@ -153,8 +169,7 @@ def lookup(box, ident):
     response = box / "responses" / f"{ident}.json"
     request_file = box / "requests" / f"{ident}.json"
     if response.exists():
-        plain_file(response)
-        result = json.loads(response.read_text())
+        result = read_response(response)
         request_file.unlink(missing_ok=True)
         response.unlink()
         print(result.get("output", ""), end="")
@@ -166,9 +181,9 @@ def lookup(box, ident):
     return 0
 
 
-def farm_requests(code, env, root):
+def farm_requests(code, env, root, timeout=COMMAND_TIMEOUT):
     result = subprocess.run([sys.executable, str(code / "fm-test-service.py"), "status", "--json"],
-                            cwd=root, env=env, capture_output=True, text=True, timeout=COMMAND_TIMEOUT)
+                            cwd=root, env=env, capture_output=True, text=True, timeout=timeout)
     if result.returncode:
         fail(f"test-service status failed: {result.stderr.strip()}")
     payload = json.loads(result.stdout)
@@ -184,6 +199,101 @@ def matching_requests(rows, project, task, sha, harnesses):
             and row["options"].get("harnesses", []) == harnesses]
 
 
+def submission_path(home, task, project, sha, harnesses):
+    key = hashlib.sha256(json.dumps([project, task, sha, harnesses]).encode()).hexdigest()
+    directory = home / "state" / "lane-submissions"
+    directory.mkdir(exist_ok=True)
+    plain_dir(directory)
+    return directory / f"{task}-{key}.json"
+
+
+def submission_record(path):
+    if not path.exists():
+        return None
+    plain_file(path)
+    record = json.loads(path.read_text())
+    if not isinstance(record, dict) or record.get("state") not in {"pending", "unknown", "accepted", "refused"}:
+        fail(f"invalid submission record: {path}")
+    return record
+
+
+def save_submission(path, record):
+    atomic(path, (json.dumps(record, sort_keys=True) + "\n").encode())
+
+
+def unknown_submission(home, task, path, record, reason, checked):
+    record.update(state="unknown", reason=reason, checked=checked)
+    if not record.get("woke"):
+        # Publish through the same durable check-wake API used by the watcher.
+        code = Path(__file__).resolve().parent
+        script = '. "$1/fm-wake-lib.sh" && fm_wake_append check "$2" "$3"'
+        key = "lane-submit-unknown:" + path.stem
+        notice = f"check: lane test-service submission outcome unknown task={task} bridge={record['bridge_id']} farm={record.get('farm_id') or 'unconfirmed'}; {reason}; {checked}"
+        env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(home / "state"))
+        save_submission(path, record)
+        try:
+            subprocess.run(["bash", "-c", script, "lane-submit", str(code), key, notice],
+                           env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                           check=True, timeout=10)
+        except (OSError, subprocess.SubprocessError) as exc:
+            record["wake_error"] = str(exc)
+        else:
+            record["woke"] = True
+            record.pop("wake_error", None)
+    save_submission(path, record)
+    return {"code": 1, "output": f"unknown: test-service submission bridge request {record['bridge_id']}; farm request {record.get('farm_id') or 'unconfirmed'}; {reason}; {checked}\n"}
+
+
+def reconcile_submission(code, env, root, home, task, path, record, deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return unknown_submission(home, task, path, record, "acknowledgement deadline expired",
+                                  "preflight found no matching request; post-submit farm status not checked: no time left")
+    try:
+        rows = farm_requests(code, env, root, timeout=remaining)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        return unknown_submission(home, task, path, record, "farm reconciliation unavailable", str(exc))
+    matches = matching_requests(rows, record["project"], task, record["sha"], record["harnesses"])
+    farm_id = record.get("farm_id")
+    if farm_id:
+        matches = [row for row in matches if row.get("id") == farm_id]
+    if len(matches) == 1 and isinstance(matches[0].get("id"), str) and matches[0]["id"]:
+        farm_id = matches[0]["id"]
+        record.update(state="accepted", farm_id=farm_id)
+        save_submission(path, record)
+        return {"code": 0, "output": farm_id + "\n"}
+    checked = f"farm status matched {len(matches)} requests by task, SHA, harnesses and farm ID"
+    return unknown_submission(home, task, path, record, "admission remains unconfirmed", checked)
+
+
+def submit_acknowledgement(argv, root, env, deadline, output_path):
+    # The farm client may keep waiting to copy a receipt after printing its ID.
+    # Files keep both output streams alive after the bridge releases its lock.
+    error_path = output_path.with_suffix(".error")
+    with output_path.open("wb") as stream, error_path.open("wb") as errors:
+        process = subprocess.Popen(argv, cwd=root, env=env, stdin=subprocess.DEVNULL,
+                                   stdout=stream, stderr=errors, start_new_session=True)
+    accepted = False
+    try:
+        while time.monotonic() < deadline:
+            output = output_path.read_text(errors="replace")[:100_000]
+            for line in output.splitlines():
+                if re.fullmatch(r"[A-Za-z0-9_-]+", line):
+                    accepted = True
+                    return line, None
+            if process.poll() is not None:
+                error = error_path.read_text(errors="replace")[:100_000]
+                return None, f"farm client exited {process.returncode}: {error.strip()}"
+            time.sleep(min(0.1, max(0, deadline - time.monotonic())))
+        return None, "acknowledgement deadline expired"
+    finally:
+        if process.poll() is None and not accepted:
+            try:
+                os.killpg(process.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+
+
 def inside_exchange(root, task, value):
     target = (root / value).resolve()
     box = root / ".firstmate" / task
@@ -192,7 +302,7 @@ def inside_exchange(root, task, value):
     return str(target)
 
 
-def command(home, task, root, op, args):
+def command(home, task, root, op, args, bridge_id=None):
     code = Path(__file__).resolve().parent
     env = dict(os.environ, FM_HOME=str(home), FM_STATE_OVERRIDE=str(home / "state"), FM_DATA_OVERRIDE=str(home / "data"))
     if op == "base-check":
@@ -235,13 +345,52 @@ def command(home, task, root, op, args):
             if position + 1 >= len(options):
                 fail("test-service receipt path is missing")
             options[position + 1] = inside_exchange(root, task, options[position + 1])
-        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+        deadline = time.monotonic() + SUBMIT_ACK_LIMIT
+        if not math.isfinite(SUBMIT_ACK_LIMIT) or not 0 < SUBMIT_ACK_LIMIT <= 300:
+            fail("invalid test-service acknowledgement limit (must be 0 < seconds <= 300)")
+        sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True,
+                             timeout=max(0.001, deadline - time.monotonic())).stdout.strip()
         harnesses = [options[index + 1] for index, value in enumerate(options[:-1]) if value == "--harness"]
-        active = matching_requests(farm_requests(code, env, root), args[1], task, sha, harnesses)
-        active = [row for row in active if row.get("state") in {"queued", "running", "waiting"}]
-        if active:
-            return {"code": 1, "output": f"duplicate test-service submit refused: existing request {active[-1].get('id')} is {active[-1].get('state')}\n"}
+        record_path = submission_path(home, task, args[1], sha, harnesses)
+        prior = submission_record(record_path)
+        if prior and prior["state"] in {"pending", "unknown"}:
+            return reconcile_submission(code, env, root, home, task, record_path, prior, deadline)
+        if prior and prior["state"] == "accepted":
+            if prior.get("bridge_id") == bridge_id:
+                return {"code": 0, "output": prior["farm_id"] + "\n"}
+            return {"code": 1, "output": f"duplicate test-service submit refused: existing request {prior['farm_id']} was accepted\n"}
+        try:
+            rows = farm_requests(code, env, root, timeout=max(0.001, deadline - time.monotonic()))
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            return {"code": 1, "output": f"refused: test-service submit not started; status preflight failed: {exc}\n"}
+        existing = matching_requests(rows, args[1], task, sha, harnesses)
+        if existing:
+            return {"code": 1, "output": f"duplicate test-service submit refused: existing request {existing[-1].get('id')} is {existing[-1].get('state')}\n"}
+        record = {"state": "pending", "project": args[1], "sha": sha, "harnesses": harnesses,
+                  "bridge_id": bridge_id or "unavailable", "farm_id": None, "woke": False}
+        save_submission(record_path, record)
         argv = [sys.executable, str(code / "fm-test-service.py"), "submit", args[1], str(root), sha, "--task", task, *options]
+        try:
+            farm_id, error = submit_acknowledgement(argv, root, env, deadline, record_path.with_suffix(".output"))
+        except OSError as exc:
+            record.update(state="refused", reason=str(exc))
+            save_submission(record_path, record)
+            return {"code": 1, "output": f"refused: farm client did not start: {exc}\n"}
+        if farm_id:
+            record.update(state="accepted", farm_id=farm_id)
+            save_submission(record_path, record)
+            return {"code": 0, "output": farm_id + "\n"}
+        # These messages are emitted by fm-test-service.py before it execs the
+        # farm client. No remote submission could have started.
+        if error and any(marker in error for marker in ("error: cannot bind submitting worker:",
+                                                       "error: testfarm is not installed;")):
+            record.update(state="refused", reason=error)
+            save_submission(record_path, record)
+            return {"code": 1, "output": f"refused: test-service submit not started: {error}\n"}
+        if error:
+            record["client_error"] = error
+            save_submission(record_path, record)
+        return reconcile_submission(code, env, root, home, task, record_path, record, deadline)
     elif op == "landing-queue":
         if not args or args[0] not in {"status", "ready", "receipt", "gate", "fail"}:
             fail("unsupported landing-queue action")
@@ -378,7 +527,7 @@ def answer_requests(home, task, root, box):
             payload = json.loads(file.read_text())
             if not isinstance(payload, dict) or not isinstance(payload.get("op"), str) or not isinstance(payload.get("args"), list) or any(not isinstance(arg, str) for arg in payload["args"]):
                 fail("invalid lane request")
-            result = command(home, task, root, payload.get("op"), payload["args"])
+            result = command(home, task, root, payload.get("op"), payload["args"], file.stem)
         except (OSError, ValueError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             result = {"code": 1, "output": f"lane request failed: {exc}\n"}
         atomic(response, (json.dumps(result) + "\n").encode())

@@ -257,6 +257,7 @@ printf 'suite receipt\n' > "$shape_box/receipts/suite.receipt"
 export FAKE_FARM_LOG="$tmp/shape-submits.jsonl"
 python3 - "$shape_code/fm-lane-workspace-bridge.py" "$shape_home" "$worker" "$shape_box" "$FAKE_FARM_LOG" <<'PY'
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -281,6 +282,9 @@ cases = [
 accepted = 0
 refused = 0
 for name, args, valid, reason in cases:
+    # Each shape is an independent submission, rather than a retry of the
+    # previous shape for the same task and exact commit.
+    shutil.rmtree(Path(home) / "state" / "lane-submissions", ignore_errors=True)
     (box / "requests" / f"{name}.json").write_text(json.dumps({"op": "test-service", "args": args}))
     subprocess.run([sys.executable, bridge, "serve", home, "shape", worker], check=True, capture_output=True, text=True)
     response = json.loads((box / "responses" / f"{name}.json").read_text())
