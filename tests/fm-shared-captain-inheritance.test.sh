@@ -40,6 +40,147 @@ write_shared() {
   printf '%s\n' "$body" >> "$path"
 }
 
+write_approved_shared() {
+  local path=$1 revision=$2
+  shared_header > "$path"
+  printf '%s\n' \
+    "<!-- fm-working-rules revision=$revision approved=2026-12-15 -->" \
+    '## Owner instruction: shared-rule' \
+    'Original words (2026-12-15; transcript fixture:1): "Keep this rule."' \
+    'Session interpretation: Apply the shared rule.' \
+    'Application: Keep this rule in the inherited sheet.' >> "$path"
+}
+
+test_bad_rule_keeps_last_valid_local_copy() {
+  local rec primary second report err rc
+  rec=$(new_home_pair invalid-rule)
+  primary=${rec%%|*}
+  second=${rec#*|}
+  report="$TMP_ROOT/invalid-rule.report"
+  err="$TMP_ROOT/invalid-rule.err"
+  write_approved_shared "$primary/data/captain-shared.md" valid-v1
+  propagate_secondmate_inheritance "$primary" "$second" >/dev/null 2>"$err" \
+    || fail 'valid first rule propagation failed'
+  cp "$second/data/captain-shared.md" "$TMP_ROOT/last-valid.md"
+  write_approved_shared "$primary/data/captain-shared.md" invalid-v2
+  printf '%s\n' 'This unquoted rule line must be rejected.' >> "$primary/data/captain-shared.md"
+
+  FM_CONFIG_INHERIT_REPORT="$report" propagate_secondmate_inheritance "$primary" "$second" \
+    >/dev/null 2>"$err"; rc=$?
+  [ "$rc" -eq 0 ] || fail 'one malformed inherited rule must not block the whole propagation'
+  cmp -s "$TMP_ROOT/last-valid.md" "$second/data/captain-shared.md" \
+    || fail 'malformed inherited rule replaced the last valid copy'
+  assert_grep 'captain-shared.md:11:' "$err" 'malformed rule diagnostic must name the source line'
+  assert_grep $'data/captain-shared.md\tskipped\t' "$report" 'malformed rule must be reported as skipped'
+  assert_shared_readonly "$second/data/captain-shared.md"
+
+  printf '%s\n' 'Malformed shared header' > "$primary/data/captain-shared.md"
+  : > "$report"
+  FM_CONFIG_INHERIT_REPORT="$report" propagate_secondmate_inheritance "$primary" "$second" \
+    >/dev/null 2>"$err"; rc=$?
+  [ "$rc" -eq 0 ] || fail 'malformed shared header blocked unrelated inheritance'
+  cmp -s "$TMP_ROOT/last-valid.md" "$second/data/captain-shared.md" \
+    || fail 'malformed shared header replaced the last valid copy'
+  assert_grep 'primary source header missing required main-authoritative warning' "$err" \
+    'malformed header skip needs an explicit warning'
+
+  write_approved_shared "$primary/data/captain-shared.md" valid-v3
+  : > "$report"
+  FM_CONFIG_INHERIT_REPORT="$report" propagate_secondmate_inheritance "$primary" "$second" \
+    >/dev/null 2>"$err" || fail 'corrected inherited rule did not propagate'
+  cmp -s "$primary/data/captain-shared.md" "$second/data/captain-shared.md" \
+    || fail 'corrected inherited rule did not replace the old copy'
+  assert_grep $'data/captain-shared.md\tpushed\t' "$report" 'corrected rule must report pushed'
+  pass 'malformed source keeps the last valid local rule and corrected source propagates'
+}
+
+test_remote_receiver_rejects_bad_rule_before_generation() {
+  local rec primary second source dest bytes hash err generation rc
+  rec=$(new_home_pair invalid-remote-rule)
+  primary=${rec%%|*}
+  second=${rec#*|}
+  source="$primary/data/captain-shared.md"
+  dest="$second/data/captain-shared.md"
+  err="$TMP_ROOT/invalid-remote-rule.err"
+  generation="$second/data/.fm-inherit-captain-shared.md.generation"
+  write_approved_shared "$source" remote-v1
+  bytes=$(LC_ALL=C wc -c < "$source" | tr -d ' ')
+  hash=$(fm_inherit_sha256 "$source")
+  FM_HOME="$second" "$ROOT/bin/fm-remote-inherit.sh" put data/captain-shared.md \
+    "$bytes" "$hash" 1 < "$source" >/dev/null 2>"$err" \
+    || fail 'valid remote rule propagation failed'
+  cp "$dest" "$TMP_ROOT/last-valid-remote.md"
+  cp "$generation" "$TMP_ROOT/last-valid-generation"
+
+  write_approved_shared "$source" remote-invalid-v2
+  printf '%s\n' 'This unquoted rule line must be rejected.' >> "$source"
+  bytes=$(LC_ALL=C wc -c < "$source" | tr -d ' ')
+  hash=$(fm_inherit_sha256 "$source")
+  FM_HOME="$second" "$ROOT/bin/fm-remote-inherit.sh" put data/captain-shared.md \
+    "$bytes" "$hash" 2 < "$source" >/dev/null 2>"$err"; rc=$?
+  [ "$rc" -ne 0 ] || fail 'remote receiver accepted a malformed inherited rule'
+  cmp -s "$TMP_ROOT/last-valid-remote.md" "$dest" \
+    || fail 'remote receiver replaced the last valid rule with malformed bytes'
+  cmp -s "$TMP_ROOT/last-valid-generation" "$generation" \
+    || fail 'remote receiver committed generation for malformed rules'
+  assert_grep ':11:' "$err" 'remote validation must report the failing line'
+
+  write_approved_shared "$source" remote-v3
+  bytes=$(LC_ALL=C wc -c < "$source" | tr -d ' ')
+  hash=$(fm_inherit_sha256 "$source")
+  FM_HOME="$second" "$ROOT/bin/fm-remote-inherit.sh" put data/captain-shared.md \
+    "$bytes" "$hash" 3 < "$source" >/dev/null 2>"$err" \
+    || fail 'corrected remote rule propagation failed'
+  cmp -s "$source" "$dest" || fail 'corrected remote rule did not reach the destination'
+  assert_shared_readonly "$dest"
+  pass 'remote receiver preserves valid bytes and generation on malformed rules'
+}
+
+test_remote_sender_skips_bad_rule_and_continues() {
+  local rec primary second source fakebin log out before after err
+  rec=$(new_home_pair invalid-remote-source)
+  primary=${rec%%|*}
+  second=${rec#*|}
+  source="$primary/data/captain-shared.md"
+  printf -- '- fixture - remote fixture (host: fixture-host; root: %s; home: %s; scope: fixture; projects: example; added 2026-12-15)\n' \
+    "$ROOT" "$second" > "$primary/data/secondmates.md"
+  fakebin="$TMP_ROOT/invalid-remote-source/ssh"
+  mkdir -p "${fakebin%/*}"
+  cat > "$fakebin" <<'SH'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >> "$FM_TEST_SSH_LOG"
+cat >/dev/null
+SH
+  chmod +x "$fakebin"
+  log="$TMP_ROOT/invalid-remote-source/ssh.log"
+  err="$TMP_ROOT/invalid-remote-source/sender.err"
+  write_approved_shared "$source" remote-sender-v1
+  FM_HOME="$primary" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_SSH_LOG="$log" FM_SSH_BIN="$fakebin" \
+    "$ROOT/bin/fm-remote-inherit-push.sh" fixture 1 > "$err" 2>&1 \
+    || fail 'valid remote sender rule push failed'
+  before=$(wc -l < "$log")
+
+  write_approved_shared "$source" remote-sender-invalid-v2
+  printf '%s\n' 'This unquoted rule line must be rejected.' >> "$source"
+  out=$(FM_HOME="$primary" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_SSH_LOG="$log" FM_SSH_BIN="$fakebin" \
+    "$ROOT/bin/fm-remote-inherit-push.sh" fixture 2 2>"$err") \
+    || fail 'malformed remote source blocked unrelated inheritance'
+  after=$(wc -l < "$log")
+  [ "$((after - before))" -eq "$((before - 1))" ] \
+    || fail 'remote sender attempted to transmit malformed shared rules'
+  assert_contains "$out" 'skipped: data/captain-shared.md - invalid primary rules:' \
+    'remote sender did not explain its skipped rule'
+  assert_contains "$out" 'captain-shared.md:11:' 'remote sender did not report the failing source line'
+
+  write_approved_shared "$source" remote-sender-v3
+  FM_HOME="$primary" FM_ROOT_OVERRIDE="$ROOT" FM_TEST_SSH_LOG="$log" FM_SSH_BIN="$fakebin" \
+    "$ROOT/bin/fm-remote-inherit-push.sh" fixture 3 > "$err" 2>&1 \
+    || fail 'corrected remote sender push failed'
+  [ "$(wc -l < "$log")" -eq "$((after + before))" ] \
+    || fail 'remote sender did not transmit corrected shared rules'
+  pass 'remote sender skips malformed rules while continuing other inherited items'
+}
+
 new_home_pair() {
   local name=$1 base primary second
   base="$TMP_ROOT/$name"
@@ -342,7 +483,7 @@ EOF
 }
 
 test_config_push_convergence_point_updates_changed_source() {
-  local rec w root home sm data_override out
+  local rec w root home sm data_override out err rc
   rec=$(new_git_world config-push-point)
   IFS='|' read -r w root home sm <<EOF
 $rec
@@ -367,6 +508,27 @@ EOF
   cmp -s "$data_override/captain-shared.md" "$sm/data/captain-shared.md" \
     || fail "config-push convergence point did not update shared captain preferences from FM_DATA_OVERRIDE"
   assert_shared_readonly "$sm/data/captain-shared.md"
+  cp "$sm/data/captain-shared.md" "$w/last-valid-config-push.md"
+  write_approved_shared "$data_override/captain-shared.md" invalid-config-push
+  printf '%s\n' 'This unquoted rule line must be rejected.' >> "$data_override/captain-shared.md"
+  err="$w/invalid-config-push.err"
+  out=$(PATH="$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
+    FM_DATA_OVERRIDE="$data_override" \
+    "$ROOT/bin/fm-config-push.sh" 2>"$err"); rc=$?
+  [ "$rc" -eq 0 ] || fail 'malformed rule blocked the config-push entry point'
+  assert_contains "$out" 'data/captain-shared.md: skipped - invalid primary rules:' \
+    'config-push entry point did not report the skipped rule'
+  assert_grep 'captain-shared.md:11:' "$err" 'config-push did not report the failing line'
+  cmp -s "$w/last-valid-config-push.md" "$sm/data/captain-shared.md" \
+    || fail 'config-push replaced the last valid shared rule'
+  write_approved_shared "$data_override/captain-shared.md" corrected-config-push
+  out=$(PATH="$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$root" \
+    FM_DATA_OVERRIDE="$data_override" \
+    "$ROOT/bin/fm-config-push.sh" 2>"$err") \
+    || fail 'corrected config-push failed'
+  assert_contains "$out" 'data/captain-shared.md: pushed' 'corrected rule was not pushed'
+  cmp -s "$data_override/captain-shared.md" "$sm/data/captain-shared.md" \
+    || fail 'corrected rule did not reach the config-push destination'
   pass "fm-config-push convergence point updates changed shared captain source bytes from FM_DATA_OVERRIDE"
 }
 
@@ -406,6 +568,9 @@ EOF
 }
 
 test_first_copy_readonly_and_local_files_preserved
+test_bad_rule_keeps_last_valid_local_copy
+test_remote_receiver_rejects_bad_rule_before_generation
+test_remote_sender_skips_bad_rule_and_continues
 test_drift_quarantine_collision_and_repeated_convergence
 test_missing_source_mirrors_absence_without_losing_local_bytes
 test_unsafe_artifacts_and_failure_restore_readonly_mode

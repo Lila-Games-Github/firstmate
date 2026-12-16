@@ -8,6 +8,7 @@
 # Only the inherited-material allowlist is writable or removable. Writes are
 # atomic ordinary-file replacements. Divergent data/captain-shared.md bytes are
 # quarantined before replacement or removal and its converged copy is read-only.
+# A shared rule payload is validated before its generation is committed.
 set -eu
 
 FM_HOME=${FM_HOME:?FM_HOME is required}
@@ -146,6 +147,10 @@ case "$COMMAND" in
     [ "$BYTES" -eq "$EXPECTED_BYTES" ] || die "inherited material length does not match its commitment"
     ACTUAL_HASH=$(sha256_file "$TMP") || die "cannot hash inherited material"
     [ "$ACTUAL_HASH" = "$EXPECTED_HASH" ] || die "inherited material digest does not match its commitment"
+    if [ "$REL" = data/captain-shared.md ]; then
+      shared_captain_header_valid "$TMP" || die "inherited shared captain preferences have no valid primary-authoritative header"
+      shared_captain_rules_valid "$TMP" || die "invalid inherited rules: $FM_SHARED_CAPTAIN_RULE_ERROR"
+    fi
     commit_generation
     if [ -f "$DEST" ] && cmp -s "$TMP" "$DEST"; then
       [ "$REL" != data/captain-shared.md ] || chmod 444 "$DEST"
