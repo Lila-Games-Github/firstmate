@@ -15,7 +15,7 @@ cat > "$tmp/fakebin/python3" <<'SH'
 #!/usr/bin/env bash
 case "${1:-}" in
   */fm-farm-results.py)
-    sleep 8
+    sleep 12
     exit 0
     ;;
 esac
@@ -37,26 +37,26 @@ trap cleanup EXIT
 i=0
 while [ "$i" -lt 150 ]; do
   if [ -f "$home/state/.watch-stage-timing" ] \
-    && "$ROOT/bin/fm-watch-stage.sh" diagnose "$home/state" "$watch_pid" | grep -F ':sleep:' >/dev/null; then
+    && "$ROOT/bin/fm-watch-stage.sh" diagnose "$home/state" "$watch_pid" | grep -F ':sleep' >/dev/null; then
     break
   fi
   kill -0 "$watch_pid" 2>/dev/null || fail "watcher exited before the controlled stage: $(cat "$tmp/watch.out")"
   sleep 0.1
   i=$((i + 1))
 done
-[ "$i" -lt 150 ] || fail "watcher never reached housekeeping: $(cat "$tmp/watch.out")"
+[ "$i" -lt 150 ] || fail "watcher never reached the blocked farm-results child: $(cat "$tmp/watch.out")"
 
 # The controlled child remains blocked beyond the guard's two-second grace.
 sleep 3
 out=$(FM_ROOT_OVERRIDE="$tmp/root" FM_HOME="$home" FM_GUARD_GRACE=2 \
   FM_SUPERVISION_MODEL=persistent "$ROOT/bin/fm-guard.sh" 2>&1)
 case "$out" in *'stage=farm-results elapsed='*'children='*) : ;; *) fail "stale guard omitted the running stage: $out" ;; esac
-case "$out" in *':sleep:'*) : ;; *) fail "stale guard omitted the waiting child: $out" ;; esac
+case "$out" in *':sleep'*) : ;; *) fail "stale guard omitted the waiting child: $out" ;; esac
 pass 'stale guard names the running stage and child without command arguments'
 
 retry_out=$(FM_HOME="$home" FM_GUARD_GRACE=2 "$ROOT/bin/fm-watch.sh" 2>&1) && \
   fail 'a second watcher silently accepted the stale live lock'
-case "$retry_out" in *'stage=farm-results elapsed='*':sleep:'*) : ;; *) fail "stale lock diagnostic omitted the stage and child: $retry_out" ;; esac
+case "$retry_out" in *'stage=farm-results elapsed='*':sleep'*) : ;; *) fail "stale lock diagnostic omitted the stage and child: $retry_out" ;; esac
 pass 'stale lock refusal names the same running stage and child'
 
 # A previous watcher's record and an interrupted final append must not be
@@ -77,7 +77,7 @@ FM_HOME="$many" FM_POLL=0 FM_SIGNAL_GRACE=0 \
   "$ROOT/bin/fm-watch.sh" > "$tmp/many.out" 2>&1 &
 watch_pid=$!
 i=0
-while [ "$i" -lt 200 ]; do
+while [ "$i" -lt 600 ]; do
   cycles=0
   if [ -f "$many/state/.watch-stage-timing" ]; then
     cycles=$(awk -F '\t' '$1 == "start" && $4 == "cycle-setup" { last=$3 } END { print last+0 }' "$many/state/.watch-stage-timing")

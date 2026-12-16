@@ -45,7 +45,7 @@ elapsed=$((now - started))
 processes=$(ps -eo pid=,ppid=,comm=,etimes= 2>/dev/null) || \
   processes=$(ps -eo pid=,ppid=,comm= 2>/dev/null) || processes=
 children=$(printf '%s\n' "$processes" | awk -v root="$pid" '
-  { id[NR]=$1; parent[NR]=$2; comm[NR]=$3; age[NR]=$4 }
+  { id[NR]=$1; parent[NR]=$2; parts=split($3, executable, "/"); comm[NR]=executable[parts]; age[NR]=$4 }
   END {
     seen[root]=1
     for (pass=0; pass<8; pass++) {
