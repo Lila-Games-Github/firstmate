@@ -30,6 +30,8 @@ import sys
 import tempfile
 import time
 
+from fm_openrouter_secret_scan import first_finding
+
 
 PRICES = Path(__file__).with_name("fm-routing-prices.json")
 TOKEN_PROVIDERS = {"codex", "claude", "playbot"}
@@ -194,6 +196,14 @@ def run(args, suite):
     cases = suite["cases"]
     if args.min_sample != len(cases):
         raise Invalid("min-sample must equal the full frozen suite size")
+    if args.provider == "openrouter" or any(
+        "openrouter/" in profile.lower() for profile in (args.incumbent, args.candidate)
+    ):
+        for case in cases:
+            finding = first_finding(case["input"])
+            if finding:
+                line, label = finding
+                raise Invalid(f"{args.cases}: {case['id']} input line {line}: OpenRouter credential scan refused {label}")
     prices = json.loads(PRICES.read_text(encoding="utf-8")) if args.provider in TOKEN_PROVIDERS else None
     result = {
         "scope": "mechanical-only", "recommendation": "inconclusive",
