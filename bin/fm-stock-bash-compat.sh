@@ -40,7 +40,7 @@ HOLD_CLOCK_TIMEOUT=${FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|dispatch-decision|dispatch-launch|request-intake|owner-authority|hold-clock]" >&2
+    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|dispatch-decision|dispatch-launch|openrouter-scan|request-intake|owner-authority|hold-clock]" >&2
     exit 2
   fi
   selected=$2
@@ -244,6 +244,8 @@ run_consumer dispatch-decision "typed dispatch decision record and validator" "$
   "$STOCK_BASH" "$ROOT/tests/fm-dispatch-resolve.test.sh"
 run_consumer dispatch-launch "spawn invokes the local launch verdict" "$DISPATCH_LAUNCH_TIMEOUT" 1 \
   env FM_ROUTING_LAUNCH_ONLY=1 "$STOCK_BASH" "$ROOT/tests/fm-spawn-dispatch-profile.test.sh"
+run_consumer openrouter-scan "spawn rejects credentials before OpenRouter launch" "$DISPATCH_LAUNCH_TIMEOUT" 1 \
+  env FM_OPENROUTER_SCAN_ONLY=1 "$STOCK_BASH" "$ROOT/tests/fm-spawn-dispatch-profile.test.sh"
 # Intake calls the existing home-addressed backlog and captain-hold shells.
 run_consumer request-intake "multi-action request backlog and hold entrypoints" "$REQUEST_INTAKE_TIMEOUT" 6 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-request-intake.test.sh"
