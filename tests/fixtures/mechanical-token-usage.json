@@ -1,0 +1,21 @@
+{
+  "source_count": 3,
+  "missing_price_model": "unpriced-model",
+  "providers": {
+    "codex": {
+      "model": "gpt-6.1-terra",
+      "incumbent": {"input_tokens": 4000, "cached_input_tokens": 1000, "cache_write_tokens": 0, "output_tokens": 1000},
+      "candidate": {"input_tokens": 2000, "cached_input_tokens": 500, "cache_write_tokens": 0, "output_tokens": 500}
+    },
+    "claude": {
+      "model": "claude-fable-5-2",
+      "incumbent": {"input_tokens": 3000, "cached_input_tokens": 1000, "cache_write_tokens": 500, "cache_write_1h_tokens": 200, "output_tokens": 1000},
+      "candidate": {"input_tokens": 1500, "cached_input_tokens": 500, "cache_write_tokens": 250, "cache_write_1h_tokens": 100, "output_tokens": 500}
+    },
+    "playbot": {
+      "model": "gpt-6.1-terra",
+      "incumbent": {"input_tokens": 5000, "cached_input_tokens": 1000, "cache_write_tokens": 500, "output_tokens": 1000},
+      "candidate": {"input_tokens": 2500, "cached_input_tokens": 500, "cache_write_tokens": 250, "output_tokens": 500}
+    }
+  }
+}
