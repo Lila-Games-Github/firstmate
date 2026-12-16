@@ -1741,11 +1741,13 @@ test_config_push_rereads_after_partial_propagation() {
   err="$w/config-push-partial.err"
 
   out=$(run_config_push "$w" "$log" 2>"$err"); status=$?
-  expect_code 1 "$status" "partial propagation should remain non-zero"
+  expect_code 0 "$status" "invalid shared rules should not fail unrelated config propagation"
   assert_contains "$out" "crew-dispatch.json: pushed" \
     "partial propagation did not report the completed config item"
-  assert_contains "$out" "data/captain-shared.md: error" \
-    "partial propagation did not report the failed shared item"
+  assert_contains "$out" "data/captain-shared.md: skipped" \
+    "partial propagation did not report the skipped shared item"
+  assert_contains "$(cat "$err")" "primary source header missing required main-authoritative warning" \
+    "partial propagation did not explain the invalid shared header"
   assert_contains "$out" "config-reread: sent" \
     "partial propagation lost the completed config reread"
   [ "$(cat "$w/sm/config/crew-dispatch.json")" = '{"default":{"harness":"codex"}}' ] \
