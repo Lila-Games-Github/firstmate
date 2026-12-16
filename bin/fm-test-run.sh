@@ -367,6 +367,7 @@ family_for_basename() {
     fm-pi-primary-live-e2e.test.sh|fm-pi-codex-native.test.sh|fm-omp-primary-live-e2e.test.sh|\
     fm-pr-state-live-e2e.test.sh|\
     fm-sessionstart-hook-live-e2e.test.sh|fm-sessionstart-instruction-refresh-live-e2e.test.sh|\
+    fm-claude-working-rules-live-e2e.test.sh|\
     fm-quota-array-dispatch-live-e2e.test.sh|fm-send-secondmate-marker-herdr-e2e.test.sh|\
     fm-send-inbox-doorbell-live-e2e.test.sh|\
     fm-calm-claude-mod-plugin.test.sh|fm-calm-claude-mod-live-e2e.test.sh|\
@@ -413,7 +414,7 @@ family_for_basename() {
     fm-no-mistakes-required.test.sh|fm-peek-remote.test.sh|\
     fm-pending-reply.test.sh|fm-pi-branch-extension.test.sh|\
     fm-procevent-quota.test.sh|fm-procevent-when.test.sh|fm-procevent.test.sh|\
-    fm-live-gate.test.sh|fm-memory-rule.test.sh|\
+    fm-live-gate.test.sh|fm-memory-rule.test.sh|fm-claude-working-rules.test.sh|\
     fm-project-origin.test.sh|fm-public-followup.test.sh|fm-quota-choose.test.sh|\
     fm-remote-entrypoint.test.sh|fm-remote-secondmate-parent-binding.test.sh|\
     fm-send-remote-delivery.test.sh|fm-spawn-pool-base-freshen.test.sh|\
@@ -849,6 +850,8 @@ tests/fm-spawn-dispatch-profile.test.sh 138433
 tests/fm-spawn-pool-base-freshen.test.sh 62249
 tests/fm-spawn-worktree-settle.test.sh 8482
 tests/fm-startup-memory-budget.test.sh 7392
+tests/fm-claude-working-rules.test.sh 1842
+tests/fm-claude-working-rules-live-e2e.test.sh 50
 tests/fm-startup-network.test.sh 61336
 tests/fm-stat-shadowing.test.sh 48
 tests/fm-stow-cascade.test.sh 3022
@@ -1549,11 +1552,13 @@ families_for_changed_path() {
       printf '%s\n' live-harness-optin
       printf '%s\n' afk
       ;;
-    bin/fm-startup-memory.sh|bin/fm-startup-memory-lib.sh|bin/fm-memory-migration-check.py|bin/fm-memory-rule.py|\
+    bin/fm-claude-working-rules.sh|bin/fm-startup-memory.sh|bin/fm-startup-memory-lib.sh|bin/fm-memory-migration-check.py|bin/fm-memory-rule.py|\
     bin/fm-startup-memory-budget.sh|bin/fm-startup-memory-budget-lib.sh)
       printf '%s\n' secondmate
       printf '%s\n' session-bootstrap
       printf '%s\n' '__script__:fm-memory-rule.test.sh'
+      printf '%s\n' '__script__:fm-claude-working-rules.test.sh'
+      printf '%s\n' 'live-harness-optin'
       ;;
     bin/fm-secondmate*|bin/fm-remote*|bin/fm-on.sh|bin/fm-home-seed.sh|\
     bin/fm-backlog-handoff.sh|bin/fm-backlog-receive.sh|bin/fm-procevent-remote-reply.sh|\

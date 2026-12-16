@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Read-only startup-memory delivery.
 # Usage: fm-startup-memory.sh emit|holds|replay|inventory
-# emit prints the exact payloads from fm_startup_memory_inputs, the same list
-# counted by fm-startup-memory-budget.sh. inventory prints that shared list.
+# emit prints fm_startup_memory_inputs, retaining the sheet marker but omitting
+# its body when a verified Claude primary local import loads the approved sheet.
+# The budget command still counts the full sheet. inventory prints the list.
 # replay emits current memory once, then holds; holds reads the current question
 # register, explicit owner authority, and tasks-axi's held rows. Manual or
 # unavailable tasks-axi falls back to backlog title lines, preserving every
@@ -19,7 +20,12 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 emit_memory() {
   local kind file
   while IFS="$(printf '\t')" read -r kind file; do
-    fm_startup_memory_render "$kind" "$DATA" "$file" || return 1
+    if [ "$kind" = sheet ] && FM_HOME="$FM_HOME" FM_ROOT_OVERRIDE="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}" \
+      "$SCRIPT_DIR/fm-claude-working-rules.sh" valid "$DATA/$file" 2>/dev/null; then
+      fm_startup_memory_render sheet-marker "$DATA" "$file" || return 1
+    else
+      fm_startup_memory_render "$kind" "$DATA" "$file" || return 1
+    fi
   done <<EOF
 $(fm_startup_memory_inputs)
 EOF
