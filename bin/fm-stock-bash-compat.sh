@@ -37,10 +37,11 @@ DISPATCH_DECISION_TIMEOUT=${FM_STOCK_BASH_DISPATCH_DECISION_TIMEOUT:-60}
 DISPATCH_LAUNCH_TIMEOUT=${FM_STOCK_BASH_DISPATCH_LAUNCH_TIMEOUT:-90}
 REQUEST_INTAKE_TIMEOUT=${FM_STOCK_BASH_REQUEST_INTAKE_TIMEOUT:-120}
 HOLD_CLOCK_TIMEOUT=${FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT:-120}
+WATCH_STAGE_TIMEOUT=${FM_STOCK_BASH_WATCH_STAGE_TIMEOUT:-60}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|rule-inherit|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|dispatch-decision|dispatch-launch|request-intake|owner-authority|hold-clock]" >&2
+    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|rule-inherit|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|watch-stage|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|dispatch-decision|dispatch-launch|request-intake|owner-authority|hold-clock]" >&2
     exit 2
   fi
   selected=$2
@@ -56,6 +57,7 @@ validate_timeout() {
 }
 validate_timeout FM_STOCK_BASH_PARSE_TIMEOUT "$PARSE_TIMEOUT"
 validate_timeout FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT "$HOLD_CLOCK_TIMEOUT"
+validate_timeout FM_STOCK_BASH_WATCH_STAGE_TIMEOUT "$WATCH_STAGE_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FLEET_TIMEOUT "$FLEET_TIMEOUT"
 validate_timeout FM_STOCK_BASH_BEARINGS_TIMEOUT "$BEARINGS_TIMEOUT"
 validate_timeout FM_STOCK_BASH_BEARINGS_OVERSIZED_TIMEOUT "$BEARINGS_OVERSIZED_TIMEOUT"
@@ -177,6 +179,9 @@ run_consumer public-followup "public-followup empty-lock register" "$PUBLIC_FOLL
 run_consumer watch-churn "watcher churn deferral" "$WATCH_CHURN_TIMEOUT" 1 \
   env FM_TEST_ONLY=test_turn_ended_churn_existing_marker_absorbed \
   "$STOCK_BASH" "$ROOT/tests/fm-watch-triage.test.sh"
+run_consumer watch-stage "watch stage diagnostics from the watcher through the guard" "$WATCH_STAGE_TIMEOUT" 4 \
+  env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" \
+  FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-watch-stage-timing.test.sh"
 run_consumer learning "PR 18 learning-candidate NUL enumeration" "$LEARNING_TIMEOUT" 1 \
   env FM_LEARNING_TEST_ONLY=stock-bash-summary-enumeration \
   "$STOCK_BASH" "$ROOT/tests/fm-learning-candidate.test.sh"
