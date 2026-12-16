@@ -817,6 +817,8 @@ run_spawn_case() {  # <bin-root> <fakebin> <log> <state> <data> <config> <proj> 
   mkdir -p "$home/state"
   [ "${1:-}" = -- ] && shift
   : > "$log"
+  # The shared Treehouse project lock resolves from FM_HOME/state, regardless
+  # of the state override used for the task under test.
   env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$bin" FM_HOME="$home" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_PROJECTS_OVERRIDE="$TMP_ROOT/unused-projects" \
@@ -961,7 +963,7 @@ SH
 run_teardown_case() {
   local script=$1 fmroot=$2 fb=$3 log=$4 state=$5 data=$6 config=$7 id=$8
   : > "$log"
-  env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$fmroot" \
+  env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$fmroot" FM_TESTFARM_BIN="$fb/testfarm" \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_TMUX_LOG="$log" \
     "$script" "$id"
@@ -986,6 +988,12 @@ test_teardown_conformance_old_vs_new() {
   id="teardownconform1"
   fm_git_worktree "$proj" "$wt" "fm/$id"
   fb=$(make_teardown_fakebin "$TMP_ROOT/teardown-fake")
+  cat > "$fb/testfarm" <<'SH'
+#!/usr/bin/env bash
+[ "$#" -eq 3 ] && [ "$1" = status ] && [ "$2" = --json ] && [ "$3" = --no-probe ] || exit 2
+printf '{"requests":[]}\n'
+SH
+  chmod +x "$fb/testfarm"
 
   data="$TMP_ROOT/teardown-data"
   mkdir -p "$data/$id"
