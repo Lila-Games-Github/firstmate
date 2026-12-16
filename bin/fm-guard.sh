@@ -243,6 +243,11 @@ if [ "$watcher_healthy" = false ]; then
       else
         printf '●  X-mode relay polling needs supervision, but %s.\n' "$watcher_cause"
       fi
+      if [ "$watcher_down_reason" = stale-beacon ]; then
+        stage_pid=$(cat "$STATE/.watch.lock/pid" 2>/dev/null || true)
+        stage_detail=$("$SCRIPT_DIR/fm-watch-stage.sh" diagnose "$STATE" "$stage_pid" 2>/dev/null || true)
+        [ -z "$stage_detail" ] || printf '●  Watcher %s: %s.\n' "$stage_pid" "$stage_detail"
+      fi
       if [ "$READ_ONLY" -eq 1 ]; then
         printf '●  This read-only session should report the lapse, not repair it.\n'
       else

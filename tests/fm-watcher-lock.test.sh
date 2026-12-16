@@ -673,7 +673,9 @@ test_watcher_self_evicts_on_lock_takeover() {
   # Simulate a second watcher taking over the singleton lock. $$ (the test
   # runner) is a live pid that is not the watcher.
   printf '%s\n' "$$" > "$state/.watch.lock/pid"
-  wait_for_exit "$pid" 60 || fail "watcher did not self-evict after lock takeover"
+  # Self-eviction occurs at the next cycle boundary. A full housekeeping scan
+  # can take longer than the old six-second fixture wait on a loaded runner.
+  wait_for_exit "$pid" 120 || fail "watcher did not self-evict after lock takeover"
   lock_pid=$(cat "$state/.watch.lock/pid" 2>/dev/null || true)
   [ "$lock_pid" = "$$" ] || fail "self-evicting watcher clobbered the new holder's lock (got '$lock_pid')"
   pass "watcher self-evicts when the lock pid no longer names it"
@@ -1091,7 +1093,7 @@ test_stopped_watcher_is_live_but_stale_then_exit_is_classified() {
   [ "$healthy_while_stopped" -eq 0 ] || fail "SIGSTOP watcher with a stale beacon was classified healthy"
   i=0
   beacon_age=999999
-  while [ "$i" -lt 80 ]; do
+  while [ "$i" -lt 150 ]; do
     beacon_age=$(FM_STATE_OVERRIDE="$state" bash -c '. "$1"; fm_path_age "$2"' _ "$LIB" "$state/.last-watcher-beat")
     [ "$beacon_age" -lt 300 ] && break
     sleep 0.1

@@ -454,6 +454,7 @@ fm_lock_clean_known_files() {
     "$lockdir/fm-home" \
     "$lockdir/pid-identity" \
     "$lockdir/role" \
+    "$lockdir/stage-token" \
     "$lockdir/watcher-path" \
     2>/dev/null || true
 }

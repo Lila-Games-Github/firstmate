@@ -761,6 +761,7 @@ tests/fm-home-summary-refresh.test.sh 37264
 tests/fm-inactive-reconcile.test.sh 53178
 tests/fm-kimi-harness.test.sh 19151
 tests/fm-lane-send.test.sh 14552
+tests/fm-lane-farm-ack.test.sh 10449
 tests/fm-lane-workspace-bridge.test.sh 2706
 tests/fm-lint-workflows.test.sh 785
 tests/fm-live-gate.test.sh 1755
@@ -855,6 +856,7 @@ tests/fm-claude-working-rules-live-e2e.test.sh 50
 tests/fm-startup-network.test.sh 61336
 tests/fm-stat-shadowing.test.sh 48
 tests/fm-stow-cascade.test.sh 3022
+tests/fm-stock-bash-compat.test.sh 62275
 tests/fm-subagent-pretool-check.test.sh 949
 tests/fm-supervision-events.test.sh 659
 tests/fm-tangle-guard.test.sh 7470
@@ -887,6 +889,7 @@ tests/fm-watch-arm.test.sh 68479
 tests/fm-watch-check-sweep-budget.test.sh 102936
 tests/fm-watch-checkpoint.test.sh 119206
 tests/fm-watch-recovery-loop.test.sh 58946
+tests/fm-watch-stage-timing.test.sh 19703
 tests/fm-watch-triage.test.sh 697969
 tests/fm-watcher-lock.test.sh 108940
 EOF

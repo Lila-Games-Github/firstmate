@@ -813,12 +813,13 @@ SH
 
 run_spawn_case() {  # <bin-root> <fakebin> <log> <state> <data> <config> <proj> -- <spawn args...>
   local bin=$1 fb=$2 log=$3 state=$4 data=$5 config=$6 proj=$7; shift 7
+  local home="$TMP_ROOT/spawn-home"
+  mkdir -p "$home/state"
   [ "${1:-}" = -- ] && shift
   : > "$log"
   # The shared Treehouse project lock resolves from FM_HOME/state, regardless
   # of the state override used for the task under test.
-  mkdir -p "$TMP_ROOT/spawn-home/state"
-  env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$bin" FM_HOME="$TMP_ROOT/spawn-home" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
+  env PATH="$fb:$PATH" FM_ROOT_OVERRIDE="$bin" FM_HOME="$home" HOME="$SPAWN_HOME" CLAUDE_CONFIG_DIR='' \
     FM_STATE_OVERRIDE="$state" FM_DATA_OVERRIDE="$data" FM_CONFIG_OVERRIDE="$config" \
     FM_PROJECTS_OVERRIDE="$TMP_ROOT/unused-projects" \
     FM_SPAWN_NO_GUARD=1 TMUX="fake,1,0" FM_TMUX_LOG="$log" \
@@ -944,7 +945,12 @@ set -u
 { printf 'treehouse'; for a in "$@"; do printf '\x1f%s' "$a"; done; printf '\n'; } >> "${FM_TMUX_LOG:?}"
 exit 0
 SH
-  chmod +x "$fb/tmux" "$fb/treehouse"
+  cat > "$fb/testfarm" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = status ] && [ "${2:-}" = --json ] && [ "${3:-}" = --no-probe ] || exit 2
+printf '%s\n' '{"requests":[]}'
+SH
+  chmod +x "$fb/tmux" "$fb/treehouse" "$fb/testfarm"
   printf '%s\n' "$fb"
 }
 
