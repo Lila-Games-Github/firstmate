@@ -941,7 +941,12 @@ set -u
 { printf 'treehouse'; for a in "$@"; do printf '\x1f%s' "$a"; done; printf '\n'; } >> "${FM_TMUX_LOG:?}"
 exit 0
 SH
-  chmod +x "$fb/tmux" "$fb/treehouse"
+  cat > "$fb/testfarm" <<'SH'
+#!/usr/bin/env bash
+[ "${1:-}" = status ] && [ "${2:-}" = --json ] && [ "${3:-}" = --no-probe ] || exit 2
+printf '%s\n' '{"requests":[]}'
+SH
+  chmod +x "$fb/tmux" "$fb/treehouse" "$fb/testfarm"
   printf '%s\n' "$fb"
 }
 
