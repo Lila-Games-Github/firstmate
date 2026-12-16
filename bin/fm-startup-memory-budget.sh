@@ -7,7 +7,8 @@
 #
 # `read` prints the one validated effective budget from
 # config/startup-memory-budget. `report` counts the exact rendered inputs from
-# fm-startup-memory-lib.sh, including the placeholder and index fallbacks.
+# fm-startup-memory-lib.sh, including the full sheet even when Claude's hook
+# omits its body after a verified local import, and the index fallbacks.
 # `check` additionally exits 1 when the rendered surface exceeds its budget.
 # Bootstrap owns default materialization; this command never creates or repairs
 # configuration, so an absent, malformed, symlinked, hardlinked, or otherwise
@@ -69,6 +70,7 @@ $(fm_startup_memory_inputs)
 EOF
   printf 'injected_input_count=%s\n' "$(fm_startup_memory_inputs | wc -l | tr -d '[:space:]')"
   printf 'total_estimated_tokens=%s\n' "$total"
+  printf 'sheet_estimated_tokens=%s\n' "$shared_tokens"
   if fm_startup_memory_decimal_le "$total" "$budget"; then
     printf 'budget_status=within-budget\n'
   else
