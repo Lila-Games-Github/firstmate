@@ -45,6 +45,12 @@ On a run-tier harness the nudge cannot also fire: `resume`, `reload`, and `fork`
 The read-only memory inventory prints before the lock, tool probes, and bootstrap, so it survives a later startup timeout.
 `bin/fm-startup-memory.sh` owns the injected payloads and current hold view; `bin/fm-startup-memory-budget.sh` measures that same rendered inventory.
 The emitted `WORKING_RULES_REVISION` can be requested on the next turn to check context delivery after sync or compaction.
+For a locked Claude primary startup, bootstrap installs `@data/captain-shared.md` in the home's ignored `CLAUDE.local.md` when that file is safe to append to.
+An existing local file keeps its original bytes, and an unsafe or unrecognized file is left untouched with a diagnostic.
+Claude may need a fresh session after installation before the import takes effect.
+When the import and approved sheet validate, the Claude hook keeps the revision and validation but omits the duplicate sheet body; a missing or invalid import retains the ordinary hook fallback.
+The budget command still counts the full sheet in the aggregate and reports its contribution separately.
+Claude's per-hook output cap is 10,000 characters; larger output is stored in a file and only its first 2,000 characters are previewed to the model, so hook output alone cannot guarantee delivery of a growing sheet.
 A native compact source delivers this replay through the existing run transport once per adapter generation.
 Where the compatibility table below has no native compact transport, AGENTS.md directs the session to run `bin/fm-sessionstart-run.sh --source compact` once after compaction.
 This instruction fallback does not establish automatic native delivery for those harnesses.
@@ -123,6 +129,7 @@ The same portable suite proves provider exclusion until settlement, exactly-one 
 `tests/fm-sessionstart-hook-live-e2e.test.sh` is the opt-in live guard for the Claude, Codex exec, and Pi run-tier adapters; it confirms each installed adapter in that suite invokes the run wrapper and delivers its output into context.
 It verifies context-preserving reopen sources for those adapters and context-reset delivery wherever their tracked TUI surface is reachable.
 Its separate `FM_PI_SESSIONSTART_RACE_LIVE_E2E=1` mode uses real Pi with an offline deterministic provider and a barrier-controlled `/new` digest, proving both an immediate prompt and a completed-before-prompt control make their first provider call with exactly one native startup context and no manual execution.
+`tests/fm-claude-working-rules-live-e2e.test.sh` is the opt-in Claude guard for the local import after compaction and isolation from a nested project clone.
 Cursor uses the separate primary live guard named above because its source-free `sessionStart` and stop-hook park are validated together.
 `tests/fm-sessionstart-instruction-refresh-live-e2e.test.sh` is the separate opt-in real-Pi guard for a post-start AGENTS.md update followed by compaction.
 `tests/fm-turnend-guard.test.sh`, `tests/fm-pi-watch-extension.test.sh`, and `tests/fm-daemon.test.sh` cover marked guard, monitoring, and away-mode delivery.

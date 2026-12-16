@@ -3020,6 +3020,26 @@ if [ "$KIND" = ship ] || [ "$KIND" = scout ]; then
   fi
 fi
 
+# A provider decision can be recorded on a relaunch, while its CLI flags are
+# intentionally absent. Check both the source and final rendered instructions
+# before a pane or model process can receive either one.
+OPENROUTER_SCAN_PROVIDER=$ROUTING_PROVIDER
+OPENROUTER_SCAN_MODEL=$MODEL
+if [ "$RELAUNCH" -eq 1 ]; then
+  [ -n "$OPENROUTER_SCAN_PROVIDER" ] || OPENROUTER_SCAN_PROVIDER=$(fm_meta_get "$RELAUNCH_META" routing_provider)
+  [ -n "$OPENROUTER_SCAN_MODEL" ] || OPENROUTER_SCAN_MODEL=$(fm_meta_get "$RELAUNCH_META" model)
+fi
+case "$HARNESS:$OPENROUTER_SCAN_MODEL" in
+  pi:openrouter/*|pi-signed:openrouter/*) OPENROUTER_SCAN_PROVIDER=openrouter ;;
+esac
+if [ "$OPENROUTER_SCAN_PROVIDER" = openrouter ]; then
+  if [ -n "${SOURCE_BRIEF:-}" ]; then
+    python3 "$SCRIPT_DIR/fm_openrouter_secret_scan.py" "$SOURCE_BRIEF" "$BRIEF" || exit 1
+  else
+    python3 "$SCRIPT_DIR/fm_openrouter_secret_scan.py" "$BRIEF" || exit 1
+  fi
+fi
+
 delivery_rigor_rank() { # <mode> -> 3 (most rigor) .. 1 (least); 0 = not a task mode
   case "$1" in
   no-mistakes) echo 3 ;;

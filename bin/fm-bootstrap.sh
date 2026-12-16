@@ -10,6 +10,8 @@
 #                 "MISSING_MANUAL: <tool> (instructions: <url>)", "NEEDS_GH_AUTH",
 #                 "BACKEND_INVALID: <name> (known: <names>)",
 #                 "STARTUP_MEMORY_BUDGET: invalid config/startup-memory-budget - <reason>",
+#                 "STARTUP_MEMORY_BUDGET: over budget - total=... sheet=... budget=... estimated tokens",
+#                 "CLAUDE_WORKING_RULES: <unsafe local instruction file reason>",
 #                 "CREW_DISPATCH: invalid config/crew-dispatch.json - <reason>",
 #                 "FLEET_SYNC: <repo>: skipped|recovered|STUCK: <detail>",
 #                 "HOME_SUMMARY: <ledger never published|not republished since
@@ -121,6 +123,8 @@
 #          guesses at malformed or unsafe existing files, and secondmate homes
 #          await the primary-authoritative inherited value instead of creating
 #          their own.
+#          The locked local pass also appends the Claude working-rules import
+#          only in a verified primary home; detect-only and network passes do not.
 #          X mode is OPTIONAL and inert unless FM_HOME/.env has a non-empty
 #          FMX_PAIRING_TOKEN. When opted in, bootstrap requires curl+jq, writes
 #          the relay poll shim and 30s cadence config, and prints an FMX line.
@@ -1525,6 +1529,9 @@ if [ "${FM_BOOTSTRAP_DETECT_ONLY:-0}" != 1 ] && local_phase; then
     fi
   fi
   startup_memory_budget_setup
+  if [ "${FM_BOOTSTRAP_LOCKED:-0}" = 1 ]; then
+    "$SCRIPT_DIR/fm-claude-working-rules.sh" install 2>&1 || true
+  fi
   if backlog_record_reconcile; then
     :
   else
@@ -1607,6 +1614,15 @@ detect_local_config() {
   fi
   detect_code_root_backlog_fork
   detect_home_summary_publication
+  local memory_budget_report
+  if memory_budget_report=$(FM_HOME="$FM_HOME" FM_DATA_OVERRIDE="$DATA" FM_CONFIG_OVERRIDE="$CONFIG" \
+    "$SCRIPT_DIR/fm-startup-memory-budget.sh" report 2>/dev/null); then
+    case "$memory_budget_report" in
+      *'budget_status=over-budget'*)
+        echo "STARTUP_MEMORY_BUDGET: over budget - $(printf '%s\n' "$memory_budget_report" | awk -F= '/^total_estimated_tokens=/{t=$2} /^sheet_estimated_tokens=/{s=$2} /^effective_budget_tokens=/{b=$2} END{printf "total=%s sheet=%s budget=%s estimated tokens", t,s,b}')"
+        ;;
+    esac
+  fi
 }
 
 # Slot-drift check. A crewmate's Treehouse slot is held by a live PROCESS lease

@@ -573,6 +573,8 @@ Every claude launch's inline `--settings` JSON also carries `"attribution":{"com
 ## Crew dispatch profiles (config/crew-dispatch.json)
 
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
+OpenRouter retains prompts for analytics, so route work containing keys, credentials, passwords, DSNs, private key blocks, or `.env` contents through Codex, Claude, or Playbot.
+For eligible OpenRouter work, choose `openrouter/deepseek/deepseek-v4.1-flash` first.
 The shell scripts do not match those rules; firstmate chooses the best matching rule with judgment and resolves its profile object or array under the operating contract in `AGENTS.md` section 4 and `quota-array-dispatch`.
 Harness profiles pass concrete `--harness`, `--model`, and `--effort` flags to `fm-spawn.sh`; Playbot profiles dispatch through `bin/fm-playbot-lanes.mjs` and never pass to `fm-spawn.sh`.
 When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command), and both spawn and Playbot lane dispatch require a current `routing-decision.json` for each task.
@@ -677,6 +679,7 @@ The reviewer records the applicable rule in the limitation text and updates `tes
 ## Mechanical model adoption
 
 `bin/fm-model-adopt.py` consumes a completed result from `bin/fm-mechanical-qualify.py`; it does not discover models, initiate trials, or schedule a check.
+The qualification runner refuses credential-like case inputs before any OpenRouter trial call; OpenRouter retains prompts, so use Codex, Claude, or Playbot for credential-bearing trials and consider `openrouter/deepseek/deepseek-v4.1-flash` first for eligible OpenRouter trials.
 Automatic adoption is disabled when private `config/model-adoption.json` is absent or has `enabled` other than `true`.
 An enabled policy has this schema:
 

@@ -11,6 +11,7 @@ __pycache__/
 *.pyc
 .env
 config/
+CLAUDE.local.md
 
 .tools/
 /bin/fm-crew-board-tui/fm-crew-board-tui

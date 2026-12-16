@@ -455,6 +455,32 @@ SH
   pass "pi openrouter model ids infer the prepaid provider and refuse OpenRouter Codex or Claude models"
 }
 
+test_openrouter_brief_credential_refusal() {
+  local rec id out status
+  id=openrouter-secret-brief
+  rec=$(make_spawn_case "$id" pi "$id")
+  read_case_record "$rec"
+  printf '\nAPI_TOKEN=ghp_FAKEEXAMPLE1234567890\n' >> "$HOME_DIR/data/$id/brief.md"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness pi --model openrouter/deepseek/deepseek-v4.1-flash 2>&1)
+  status=$?
+  expect_code 1 "$status" "OpenRouter credential brief should refuse"
+  assert_contains "$out" 'brief.md:' "credential refusal omitted source line"
+  assert_contains "$out" 'credential scan refused' "credential refusal omitted reason"
+  [ ! -s "$LAUNCH_LOG" ] || fail "credential brief reached the worker pane"
+  [ ! -e "$HOME_DIR/state/$id.meta" ] || fail "credential brief created task metadata"
+
+  id=openrouter-clean-brief
+  rec=$(make_spawn_case "$id" pi "$id")
+  read_case_record "$rec"
+  printf '\nContact maintainer@example.org about the private code review.\n' >> "$HOME_DIR/data/$id/brief.md"
+  out=$(run_ship_spawn "$HOME_DIR" "$WT_DIR" "$FAKEBIN_DIR" "$LAUNCH_LOG" \
+    "$id" "$PROJ_DIR" --harness pi --model openrouter/deepseek/deepseek-v4.1-flash 2>&1)
+  expect_code 0 "$?" "clean OpenRouter brief should launch"
+  [ -s "$LAUNCH_LOG" ] || fail "clean OpenRouter brief did not launch"
+  pass "OpenRouter source brief rejects credentials and accepts ordinary private context"
+}
+
 test_subscription_provider_dispatch_skips_credit_warning() {
   local rec id out status snapshot
   for snapshot in creditless unavailable; do
@@ -1739,6 +1765,10 @@ if [ "${FM_ROUTING_LAUNCH_ONLY:-0}" = 1 ]; then
   test_routing_launch_enforcement
   exit 0
 fi
+if [ "${FM_OPENROUTER_SCAN_ONLY:-0}" = 1 ]; then
+  test_openrouter_brief_credential_refusal
+  exit 0
+fi
 if [ "${FM_ACTIVE_PROFILE_ONLY:-0}" = 1 ]; then
   test_active_dispatch_profile_allows_explicit_harness
   exit 0
@@ -1766,6 +1796,7 @@ test_active_dispatch_profile_allows_explicit_harness
 test_prepaid_credit_floor
 test_subscription_provider_dispatch_skips_credit_warning
 test_pi_openrouter_model_infers_prepaid_provider
+test_openrouter_brief_credential_refusal
 test_active_dispatch_profile_allows_positional_harness
 test_active_dispatch_profile_allows_raw_launch_command
 test_claude_threads_model_and_effort
