@@ -2,6 +2,7 @@
 # Exercise the real watcher and guard with an isolated home and a controlled
 # farm transport that holds one cycle stage open.
 set -u
+# shellcheck source=tests/lib.sh
 . "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 tmp=$(fm_test_tmproot fm-watch-stage-timing)
