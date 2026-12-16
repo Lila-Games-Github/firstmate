@@ -249,6 +249,10 @@
       "audience": "agent-runtime"
     },
     {
+      "path": ".agents/skills/model-adoption/SKILL.md",
+      "audience": "agent-runtime"
+    },
+    {
       "path": ".agents/skills/review-lessons/SKILL.md",
       "audience": "agent-runtime"
     },

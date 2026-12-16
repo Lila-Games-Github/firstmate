@@ -11,6 +11,7 @@ Local timings are not interchangeable with CI timings: platform and machine load
 The new `tests/fm-one-way-gate.test.sh` has a provisional 1,893 ms serial hint from `bin/fm-test-run.sh tests/fm-one-way-gate.test.sh` on 2026-11-30; replace it with the first green CI artifact's measurement.
 The new `tests/fm-owner-authority.test.sh` has a provisional 2,057 ms local serial hint from `bin/fm-test-run.sh tests/fm-owner-authority.test.sh` on 2026-12-02; replace it with the first green CI artifact's measurement.
 The new `tests/fm-pr-decide.test.sh` has a provisional 8,505 ms serial hint from `bin/fm-test-run.sh tests/fm-pr-decide.test.sh` on 2026-12-02; replace it with the first green CI artifact's measurement.
+The new `tests/fm-routing-discover.test.sh` has a provisional 400 ms local serial hint from a direct run on 2026-12-15; replace it with the first green CI artifact's measurement.
 
 The retained parallel hints are the slowest successful completed `duration_ms` for each script across seven fork CI runs on 2026-09-28.
 The real lanes executed serially on `ubuntu-latest`; the six complete pairs supply all 24 candidates, and completed `FM_TEST_END` log records supplement the one cancelled lane that produced no artifact.
@@ -108,6 +109,7 @@ Balance is still worth keeping current, because enough unmeasured scripts let on
 That is not hypothetical: by 2026-09-01 the lane had grown from 116 to 139 scripts and from ~42 to ~63 minutes, 17 scripts were still unmeasured, and several hints were low by 2-5x, so shard 3 of 4 ran 17-20 minutes against its 20-minute cap while shard 1 ran 11.5 minutes and run [33574154856](https://github.com/kunchenguid/firstmate/actions/runs/33574154856) timed out seconds after a passing test.
 `bin/fm-test-run.sh --check-coverage` now reports the unmeasured share as `serial_unhinted=` and refuses past `PORTABLE_SERIAL_MAX_UNHINTED_PERCENT`, so hint drift fails the coverage guard instead of silently pushing one shard into its job cap.
 Refresh the hints whenever the serial lane gains scripts, rather than waiting for that bound to trip.
+The `tests/fm-ticket-pr-check.test.sh` hint is its 340 ms successful local `bin/fm-test-run.sh` measurement on 2026-12-15; replace it with a complete green CI sample at the next refresh.
 
 `bin/fm-test-run.sh` owns the per-shard packing, so its `--check-coverage` output is the current account of lane size and coverage rather than a copied inventory.
 Nine serial runners pack the refreshed measurements into a longest modeled script sum of 697969 ms (11m38s), with other shards near 10m36s.

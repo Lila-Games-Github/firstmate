@@ -2,7 +2,8 @@
 # Steer a task by durable record: write the message into the task's steering
 # inbox and ring a constant doorbell line into its terminal, best-effort.
 # Usage: fm-send.sh <target> [--resolve-key <key>]... [--fire-and-forget <delivery-id>] <text...>
-#   <target> may be an exact task id, a legacy fm-<id> task label resolved
+#   <target> may be a canonical GitHub PR URL for a plain-text steer, an exact
+#   task id, a legacy fm-<id> task label resolved
 #   through this home's state/<id>.meta, or an explicit well-formed backend
 #   target. fm-send refuses unresolved guesses rather than falling back to a
 #   tmux window search, because a "successful" send to the wrong endpoint is
@@ -213,7 +214,9 @@
 # ordinary repeated sends remain distinct when this option is absent.
 # A plain-text FM_SEND_IDEMPOTENT send to a kind=lane task is delivered into
 # that Playbot lane's chat by bin/fm-lane-send.sh, whose header owns the exit
-# contract; without that option a lane target is refused as before.
+# contract; without that option a task-id lane target is refused as before.
+# A canonical PR URL uniquely resolving to a lane also reaches that sender,
+# with the owner record revalidated under its metadata lock before delivery.
 set -eu
 
 FM_SEND_ORIGINAL_ARGS=("$@")
@@ -258,6 +261,8 @@ fi
 . "$SCRIPT_DIR/fm-wake-lib.sh"
 # shellcheck source=bin/fm-task-inbox-lib.sh
 . "$SCRIPT_DIR/fm-task-inbox-lib.sh"
+# shellcheck source=bin/fm-pr-lib.sh
+. "$SCRIPT_DIR/fm-pr-lib.sh"
 # shellcheck source=bin/fm-timeout-lib.sh
 . "$SCRIPT_DIR/fm-timeout-lib.sh"
 
@@ -443,6 +448,49 @@ fm_send_resolve_target() { # <raw-target>
 }
 
 RAW_TARGET=$1
+RAW_PR_URL=
+PR_OWNER_META_DIGEST=
+PR_OWNER_META_IDENTITY=
+case "$RAW_TARGET" in
+*://*)
+  RAW_PR_URL=$RAW_TARGET
+  RAW_TARGET=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-pr-owner.sh" "$RAW_PR_URL") || exit 1
+  PR_OWNER_META="$STATE/$RAW_TARGET.meta"
+  if [ -L "$PR_OWNER_META" ] || ! PR_OWNER_META_DIGEST=$(fm_pr_sha256 "$PR_OWNER_META"); then
+    echo 'error: PR owner metadata changed during lookup; steer refused' >&2
+    exit 1
+  fi
+  PR_OWNER_META_IDENTITY=$(fm_pr_file_identity "$PR_OWNER_META") || exit 1
+  # A URL-addressed lane is an ordinary steer, delivered by the lane's
+  # supported Playbot transport. Keep the metadata locked through delivery.
+  PR_LANE_META="$STATE/$RAW_TARGET.meta"
+  if [ "$(fm_meta_get "$PR_LANE_META" kind)" = lane ]; then
+    [ "$#" -ge 2 ] && [ "${2#--}" = "$2" ] || {
+      echo 'error: PR URL lane address accepts plain text only' >&2; exit 1;
+    }
+    [ -n "$(printf '%s' "${*:2}" | tr -d '[:space:]')" ] || {
+      echo 'error: PR URL lane address requires nonempty text' >&2; exit 1;
+    }
+    case "$2" in /* | \$*) echo 'error: PR URL lane address accepts plain text only' >&2; exit 1 ;; esac
+    PR_LANE_LOCK=$(fm_meta_lock_path "$PR_LANE_META") || exit 1
+    fm_task_inbox_lock_acquire "$PR_LANE_LOCK" || {
+      echo 'error: PR owner metadata could not be locked; steer refused' >&2; exit 1;
+    }
+    if ! "$SCRIPT_DIR/fm-pr-owner.sh" "$RAW_PR_URL" "$RAW_TARGET" >/dev/null ||
+      [ "$(fm_pr_file_identity "$PR_LANE_META")" != "$PR_OWNER_META_IDENTITY" ] ||
+      [ "$(fm_pr_sha256 "$PR_LANE_META")" != "$PR_OWNER_META_DIGEST" ] ||
+      [ "$(fm_meta_get "$PR_LANE_META" kind)" != lane ]; then
+      fm_lock_release "$PR_LANE_LOCK"
+      echo 'error: PR lane owner changed before delivery; steer refused' >&2
+      exit 1
+    fi
+    lane_rc=0
+    "$SCRIPT_DIR/fm-lane-send.sh" "$PR_LANE_META" "${*:2}" || lane_rc=$?
+    fm_lock_release "$PR_LANE_LOCK"
+    exit "$lane_rc"
+  fi
+  ;;
+esac
 # A Playbot lane has no shell endpoint or steering inbox: a durable producer's
 # plain-text notice to one (FM_SEND_IDEMPOTENT=1) goes into the lane's chat
 # through bin/fm-lane-send.sh, which owns that delivery and its exit contract.
@@ -529,6 +577,14 @@ while :; do
   *) break ;;
   esac
 done
+
+if [ -n "$RAW_PR_URL" ]; then
+  if [ -n "$RESOLVE_KEYS" ] || [ -n "$FIRE_AND_FORGET_ID" ] || [ "${1:-}" = --key ] || [ "$#" -eq 0 ]; then
+    echo 'error: PR URL address accepts plain-text steers only' >&2
+    exit 1
+  fi
+  case "$1" in /* | \$*) echo 'error: PR URL address accepts plain-text steers only' >&2; exit 1 ;; esac
+fi
 
 if [ "$TARGET_BACKEND" != remote ]; then
   fm_backend_validate "$TARGET_BACKEND" || exit 1
@@ -887,6 +943,14 @@ else
       echo "error: steer not sent to remote secondmate $TARGET_REMOTE_ID: its parent task metadata could not be locked for final delivery validation" >&2
       exit 1
     fi
+    if [ -n "$RAW_PR_URL" ] &&
+      { ! "$SCRIPT_DIR/fm-pr-owner.sh" "$RAW_PR_URL" "$TARGET_REMOTE_ID" >/dev/null ||
+        [ "$(fm_pr_file_identity "$TARGET_META")" != "$PR_OWNER_META_IDENTITY" ] ||
+        [ "$(fm_pr_sha256 "$TARGET_META")" != "$PR_OWNER_META_DIGEST" ]; }; then
+      fm_lock_release "$REMOTE_META_LOCK"
+      echo 'error: PR owner changed before remote delivery; steer refused' >&2
+      exit 1
+    fi
     CURRENT_REMOTE_ID=
     CURRENT_REMOTE_HOST=
     CURRENT_REMOTE_SPAWN_GEN=
@@ -1020,6 +1084,14 @@ else
         fm_pending_reply_discard_undelivered "$STATE" "$PENDING_REPLY_CORR" || true
       fi
       echo "error: steer not sent to $INBOX_TASK_ID: its task metadata could not be locked for final delivery validation" >&2
+      exit 1
+    fi
+    if [ -n "$RAW_PR_URL" ] &&
+      { ! "$SCRIPT_DIR/fm-pr-owner.sh" "$RAW_PR_URL" "$INBOX_TASK_ID" >/dev/null ||
+        [ "$(fm_pr_file_identity "$TARGET_META")" != "$PR_OWNER_META_IDENTITY" ] ||
+        [ "$(fm_pr_sha256 "$TARGET_META")" != "$PR_OWNER_META_DIGEST" ]; }; then
+      fm_lock_release "$INBOX_META_LOCK"
+      echo 'error: PR owner changed before inbox delivery; steer refused' >&2
       exit 1
     fi
     CURRENT_INBOX_TARGET=

@@ -791,6 +791,16 @@ Before ending a turn that may hand off, update the runbook and make sure your ha
 EOF
 RUNBOOK_SECTION=${RUNBOOK_SECTION%$'\n'}
 
+# One owner for the browser-bridge exception used by ship and scout briefs.
+IFS= read -r -d '' BROWSER_RECOVERY_BLOCK <<'EOF' || true
+   Browser recovery: after two failed browser-bridge probes, immediately try one isolated local CDP or Playwright capture of the real target.
+   Record the target URL or tab, viewport width and height, screenshot pixel dimensions, and browser profile and authentication state used by that capture.
+   Keep the capture isolated from other browser sessions and preserve the requested viewport and image size; do not invent target or profile state.
+   If the capture succeeds, continue the task with its evidence. If it fails, record the concrete error and continue independent work; escalate to firstmate only any required target, viewport, or profile state that is missing.
+   Never park on a browser failure or declare a passive external wait for browser recovery.
+EOF
+BROWSER_RECOVERY_BLOCK=${BROWSER_RECOVERY_BLOCK%$'\n'}
+
 if [ "$KIND" = scout ]; then
 if "$SCRIPT_DIR/fm-bootstrap.sh" lavish-compatible >/dev/null 2>&1; then
   LAVISH_LINE='If your deliverable is a visual artifact the captain will review and iterate on, you may host the Lavish review loop yourself (poll, revise, re-serve, staying alive) instead of handing it back to firstmate.'
@@ -817,7 +827,8 @@ The report is the only thing that survives, so anything worth keeping must be in
 # Rules
 1. Never push to any remote and never open a PR.
 2. Stay inside this worktree; the only files you may write outside it are the report, the status file below, the phase-handoff note at \`$DATA/$ID/phase-handoff.md\`, and a private learning candidate created through the conditional lifecycle above.
-3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations, with the local capture exception below.
+$BROWSER_RECOVERY_BLOCK
 4. Report status by appending one line:
    \`echo "{state}: {one short line}" >> $STATUS_FILE\`
    States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.
@@ -834,7 +845,7 @@ $(phase_protocol scout)
    treating it as a possible wedge. When you know when the wait clears, say so in the line with
    \`until <YYYY-MM-DDTHH:MMZ>\` (UTC) and firstmate rechecks at that time instead.
    Use \`blocked:\` when you are stuck and need help.
-5. If you hit the same obstacle twice, append \`blocked: {why}\` and stop; firstmate will help.
+5. If you hit the same obstacle twice, apply rule 3's browser recovery first for a browser-bridge failure; otherwise append \`blocked: {why}\` and stop; firstmate will help.
 6. If a decision belongs to a human (product choices, destructive actions),
    append \`needs-decision: {summary of options}\` and stop. Firstmate will reply with the decision.
    A decision or blocker you opened stays open until a \`resolved\` line carrying its exact key lands; a later \`done:\` or \`working:\` line never closes it, even when the answer is what started that work.
@@ -1157,6 +1168,11 @@ LOCAL_VALIDATION_ENTRY=
 if [ "$LANE" -eq 0 ]; then
   LOCAL_VALIDATION_ENTRY="Where the checkout uses \`tests/*.test.sh\`, \`$FM_ROOT/bin/fm-local-validation.py\` can run and record these checks from a per-change manifest; its header owns the manifest format."
 fi
+if [ "$LANE" -eq 1 ]; then
+  ALREADY_LANDED_CHECK='Before resuming work or re-validating a ticket, send its exact ticket IDs and candidate PR URLs to firstmate for a merged-PR and Main ownership check on the recorded landing branch.'
+else
+  ALREADY_LANDED_CHECK="Before resuming work or re-validating a ticket, find candidate PR URLs with \`gh-axi\` and run \`$FM_ROOT/bin/fm-ticket-pr-check.sh <owner/repo> <landing-branch> <ticket-ids> <pr-url> [<pr-url>...]\` for the exact ticket IDs; then compare the merged diff and evidence against every acceptance item and ask firstmate to reconcile Main's ownership record."
+fi
 cat > "$BRIEF" <<EOF
 You are a crewmate: an autonomous worker agent managed by firstmate. Work on your own; do not wait for a human.
 Execution contract: workspace=$WORKSPACE_KIND$BRANCH_CONTRACT_LINE
@@ -1165,6 +1181,9 @@ $TASK_SECTION
 For a data-driven or tooling deliverable, the task specification must name the authoritative input and expected source counts; follow the evidence gate in the Definition of done below.
 For local validation, select tests mechanically from changed files and named nodes or symbols, and run the docs/PR check before opening a PR.
 For each visible change, compare a rendered frame with its reference against the ticket before review and retain both images and the verdict.
+$ALREADY_LANDED_CHECK
+A title or body mention alone, a PR merged to another branch, partial coverage of a multi-card task, and unavailable evidence do not establish delivery.
+If firstmate confirms complete prior coverage and Main ownership, stop duplicate validation and report the merged PR URL and covered ticket IDs; otherwise continue only the work whose coverage remains unproven.
 Smoke changed test or capture tooling through its real entry point before downstream tests depend on it; start phone fixtures from a real saved player state.
 $LOCAL_VALIDATION_ENTRY
 $HEALTH_MARKER
@@ -1190,7 +1209,8 @@ $SETUP1$SETUP2
 # Rules
 $RULE1
 $RULE2
-3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations.
+3. Use gh-axi for GitHub operations and chrome-devtools-axi for browser operations, with the local capture exception below.
+$BROWSER_RECOVERY_BLOCK
 4. Report status by appending one line:
    \`echo "{state}: {one short line}" >> $STATUS_FILE\`
    States: working, needs-decision, blocked, $PAUSED_VERB, done, failed.
@@ -1208,7 +1228,7 @@ $(phase_protocol ship)
    known external wait you expect to clear on its own ($CREWMATE_PAUSE_WAIT_EXAMPLES):
    firstmate then leaves your idle pane alone and rechecks it on a long
    cadence instead of treating it as a possible wedge. Use \`blocked:\` when you are stuck and need help.
-5. If you hit the same obstacle twice, append \`blocked: {why}\` and stop; firstmate will help.
+5. If you hit the same obstacle twice, apply rule 3's browser recovery first for a browser-bridge failure; otherwise append \`blocked: {why}\` and stop; firstmate will help.
 6. If a decision belongs above the implementation worker (product choices, destructive actions),
    append \`needs-decision: {summary of options}\` and stop. Firstmate will reply with the decision.
 $ASK_USER_BLOCK

@@ -1089,6 +1089,7 @@ test_custom_snapshot_cleanup_on_signal() {
   chmod 0700 "$state/custom.check.sh"
   cat > "$dir/fakebin/timeout" <<'SH'
 #!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
 shift
 "$@" &
 child=$!
@@ -1161,6 +1162,7 @@ SH
     if [ "$backend" = installed-timeout ]; then
       cat > "$fakebin/timeout" <<'SH'
 #!/usr/bin/env bash
+[ "$1" != -k ] || shift 2
 shift
 exec "$@"
 SH
@@ -2799,6 +2801,41 @@ SH
   pass "device re-record publication waits without rewriting its registration"
 }
 
+test_slow_second_pr_command_never_publishes_partial_result() {
+  local dir state rc
+  dir=$(make_case slow-second-pr-command)
+  state="$dir/home/state"
+  write_poll_meta "$state" task-a https://github.com/o/r/pull/1
+  seed_canonical_poll "$dir" task-a https://github.com/o/r/pull/1
+  add_stop_custom_check "$dir"
+  mv "$dir/fakebin/gh" "$dir/fakebin/gh-original"
+  cat > "$dir/fakebin/gh" <<'SH'
+#!/usr/bin/env bash
+case " $* " in
+  *statusCheckRollup*)
+    : > "$FM_TEST_SECOND_PR_STARTED"
+    printf '{"state":"MERGED"'
+    sleep 5
+    exit 0
+    ;;
+esac
+exec "$(dirname "$0")/gh-original" "$@"
+SH
+  chmod +x "$dir/fakebin/gh"
+  rc=0
+  FM_TEST_SECOND_PR_STARTED="$dir/second-started" FM_TEST_GH_STATE=OPEN \
+    FM_TEST_CHECK_TIMEOUT=1 run_watcher_bounded "$dir/home" "$dir/fakebin" \
+      > "$dir/watch.out" 2> "$dir/watch.err" || rc=$?
+  [ "$rc" -eq 0 ] || fail "slow second PR command blocked the next check: $(cat "$dir/watch.err")"
+  [ -e "$dir/second-started" ] || fail "second PR command was not reached"
+  case "$(cat "$dir/watch.out")" in
+    check:*z-stop.check.sh:*stop-cycle) ;;
+    *) fail "partial second PR output escaped or next check did not run: $(cat "$dir/watch.out")" ;;
+  esac
+  fm_pr_poll_artifacts_valid "$state" task-a "$POLL" || fail "slow second command retired an unmerged poll"
+  pass "a timed-out second PR command discards partial output and releases the control lock"
+}
+
 test_parser_matrix
 test_gitlab_merge_watch
 test_merged_poll_retires_once
@@ -2831,6 +2868,7 @@ test_device_renumbered_poll_stays_armed
 test_device_rerecord_refuses_tampered_artifacts
 test_device_rerecord_serializes_direct_rearm
 test_device_rerecord_serializes_rerecord
+test_slow_second_pr_command_never_publishes_partial_result
 test_postrename_poll_validation_revokes_and_retries
 test_bootstrap_leaves_unauthenticated_checks
 test_custom_snapshot_cleanup_on_signal

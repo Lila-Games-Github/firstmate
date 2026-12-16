@@ -1366,6 +1366,10 @@ EOF
   channel="$parent/state/channel-mate.status"
   decision="$mate/decision.txt"
 
+  printf 'blocked [key=asset-load]: source and ticket agree; local asset read failed\n' \
+    > "$mate/state/ordinary-worker.status"
+  [ ! -e "$channel" ] || fail "a technical blocker created a parent captain question"
+
   tasks_in "$mate" add quoted-record-call "Choose quoted record handling" --kind ship --repo sample \
     --body 'Documentation quote: Resolution recorded by fm-captain-hold.' >/dev/null \
     || fail "could not create quoted-record captain call"
@@ -1375,11 +1379,17 @@ EOF
     "$channel" "body prose was incorrectly counted as a resolution record"
 
   run_captain "$mate" hold mate-call --owner owner --title "Choose the mate release" \
-    --reason "release choice pending" --repo sample >/dev/null \
+    --reason "Ticket requests route A; reviewed source row requires route B; choose A or B" \
+    --origin ordinary-worker --repo sample >/dev/null \
     || fail "mate hold failed"
-  assert_grep 'needs-decision [key=captain-hold-mate-call-1]: captain hold mate-call: release choice pending' \
+  assert_grep 'needs-decision [key=captain-hold-mate-call-1]: captain hold mate-call: Ticket requests route A; reviewed source row requires route B; choose A or B' \
     "$channel" "the mate's hold did not reach the parent channel"
-  run_captain "$mate" hold mate-call --owner owner --reason "release choice pending" >/dev/null \
+  assert_grep 'mate-call' "$mate/data/captain-questions.md" \
+    "the first decision did not produce a local captain question"
+  tasks_in "$mate" show mate-call | grep -Fq 'Origin: ordinary-worker' \
+    || fail "the captain question lost the worker origin"
+  run_captain "$mate" hold mate-call --owner owner \
+    --reason "Ticket requests route A; reviewed source row requires route B; choose A or B" >/dev/null \
     || fail "repeated mate hold failed"
   [ "$(grep -c 'captain-hold-mate-call-1' "$channel")" = 1 ] \
     || fail "a repeated hold duplicated the parent decision: $(cat "$channel")"

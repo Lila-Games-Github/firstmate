@@ -493,6 +493,8 @@ test_relaunch_preserves_durable_task_metadata() {
   done
   [ "$(meta_field "$dir" rl19 routing_relaunches)" = 1 ] \
     || fail "the routing relaunch count must advance"
+  [ "$(meta_field "$dir" rl19 routing_spawn_gens)" = "original,$(meta_field "$dir" rl19 spawn_gen)" ] \
+    || fail "the routing generation history must include the original and replacement worker"
   pass "fm-control relaunch: durable task metadata survives replacement launch publication"
 }
 

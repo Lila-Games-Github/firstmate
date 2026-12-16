@@ -38,7 +38,7 @@ case "${0##*/}" in
       count=1
     else
       key=bearings
-      count=59
+      count=60
     fi
     ;;
   fm-public-followup.test.sh) key=public-followup; count=1 ;;
@@ -68,8 +68,9 @@ case "${0##*/}" in
   fm-landing-conflicts.test.sh) key=landing-conflicts; count=4 ;;
   fm-worker-doorbell.test.sh) key=doorbell; count=5 ;;
   fm-lane-send.test.sh) key=lane-send; count=6 ;;
+  fm-pr-owner.test.sh) key=pr-owner; count=4 ;;
   fm-farm-results.test.sh) key=farm-results; count=9 ;;
-  fm-pr-comment-relay.test.sh) key=pr-comment-relay; count=10 ;;
+  fm-pr-comment-relay.test.sh) key=pr-comment-relay; count=15 ;;
   fm-pr-wait.test.sh) key=pr-wait; count=1 ;;
   fm-fix-stage.test.sh) key=fix-stage; count=10 ;;
   fm-request-intake.test.sh) key=request-intake; count=6 ;;
@@ -77,7 +78,9 @@ case "${0##*/}" in
   fm-fresh-reader.test.sh) key=fresh-reader; count=1 ;;
   fm-remote-landing.test.sh) key=remote-landing; count=14 ;;
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
-  fm-remote-child-check.test.sh) key=remote-child; count=1 ;;
+  fm-remote-child-check.test.sh) key=remote-child; count=4 ;;
+  fm-dispatch-resolve.test.sh) key=dispatch-decision; count=22 ;;
+  fm-spawn-dispatch-profile.test.sh) key=dispatch-launch; count=1 ;;
   *) exit 2 ;;
 esac
 if [ "${FM_TEST_HANG_CONSUMER:-}" = "$key" ]; then
@@ -119,6 +122,7 @@ SH
     fm-landing-conflicts.test.sh \
     fm-worker-doorbell.test.sh \
     fm-lane-send.test.sh \
+    fm-pr-owner.test.sh \
     fm-pr-comment-relay.test.sh \
     fm-farm-results.test.sh \
     fm-pr-wait.test.sh \
@@ -127,7 +131,9 @@ SH
     fm-fresh-reader.test.sh \
     fm-remote-landing.test.sh \
     fm-task-delivery.test.sh \
-    fm-remote-child-check.test.sh
+    fm-remote-child-check.test.sh \
+    fm-dispatch-resolve.test.sh \
+    fm-spawn-dispatch-profile.test.sh
   do
     cp "$tmp/tests/consumer.sh" "$tmp/tests/$file"
   done
@@ -155,10 +161,13 @@ run_fixture() {
     FM_STOCK_BASH_MERGE_TIMEOUT=1 \
     FM_STOCK_BASH_DOORBELL_TIMEOUT=1 \
     FM_STOCK_BASH_LANE_SEND_TIMEOUT=1 \
+    FM_STOCK_BASH_PR_OWNER_TIMEOUT=1 \
     FM_STOCK_BASH_FARM_RESULTS_TIMEOUT=1 \
     FM_STOCK_BASH_PR_COMMENT_RELAY_TIMEOUT=1 \
     FM_STOCK_BASH_PR_WAIT_TIMEOUT=1 \
     FM_STOCK_BASH_FRESH_READER_TIMEOUT=1 \
+    FM_STOCK_BASH_DISPATCH_DECISION_TIMEOUT=1 \
+    FM_STOCK_BASH_DISPATCH_LAUNCH_TIMEOUT=1 \
     "$@" /bin/bash bin/fm-stock-bash-compat.sh 2>&1)
 }
 
@@ -191,7 +200,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 33 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 36 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -220,7 +229,7 @@ test_every_hung_consumer_is_named_and_streamed() {
       || fail "$key must emit exactly one explicit verdict"
     assert_contains "$out" "one or more stock macOS Bash consumers failed" \
       "$key timeout produces the final compatibility verdict"
-    if [ "$key" != merge ] && [ "$key" != landing-conflicts ] && [ "$key" != doorbell ] && [ "$key" != lane-send ] && [ "$key" != farm-results ] && [ "$key" != pr-comment-relay ] && [ "$key" != fresh-reader ]; then
+    if [ "$key" != merge ] && [ "$key" != landing-conflicts ] && [ "$key" != doorbell ] && [ "$key" != lane-send ] && [ "$key" != pr-owner ] && [ "$key" != farm-results ] && [ "$key" != pr-comment-relay ] && [ "$key" != fresh-reader ]; then
       assert_contains "$out" "later consumer completed" \
         "$key timeout does not suppress the later PR 19 consumer"
     fi
@@ -246,11 +255,14 @@ merge|PR 19 local-merge branch resolution
 landing-conflicts|post-landing trial merge notification
 doorbell|worker gate and job doorbells
 lane-send|lane test-service completion delivery
+pr-owner|PR owner URL lookup and delivery
 farm-results|fallback farm-result delivery and submit worker binding
 pr-comment-relay|PR comment relay delivery, cursor and failure wake
 pr-wait|PR wait deadline and one-rerun observer
 fresh-reader|fresh-reader pre-send model contract
 owner-authority|authority CLI through session-start compaction
+dispatch-decision|typed dispatch decision record and validator
+dispatch-launch|spawn invokes the local launch verdict
 EOF
   pass "stock Bash compatibility: every hung consumer is named, streamed, and independently bounded"
 }

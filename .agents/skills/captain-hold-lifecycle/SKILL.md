@@ -31,6 +31,9 @@ Relay it by the next reply, and relay a due reminder again outside its recorded 
 The watcher queues the due re-ask through WP1; record its delivered question as a tracked wait with owner, hold reference and next-check before acknowledging it.
 Neither a reminder nor acknowledgement executes the waiting action.
 When an approval request is seen in a worker the owner drives directly, immediately register it as an owner hold with that worker as its origin and relay the standalone question; do not leave it buried in the worker's chat.
+On the first worker `needs-decision` event, inspect the cited sources and the work the choice gates in that supervision turn.
+When the authoritative source conflicts with the ticket's requested behavior and neither has already settled precedence, register an owner hold on the gated task immediately with the conflicting citations, concrete options, and the worker as origin; a secondmate must do this in its own home so `hold` publishes the keyed question to Main in the same turn.
+Do not wait for the worker's report or review to end before registering that call, and do not turn an access failure, validation error, or other technical blocker into an owner hold without a genuine owner choice.
 
 Every unresolved question that belongs to the captain and is discovered while producing, reading, presenting, or ending an investigation or visual review must be carried by a captain-held task in the authoritative backlog of the home that owns the originating work before that work or review may be treated as complete.
 Prefer holding the work item the question gates over minting a new row; create a new task only when no work item exists to hold.
@@ -75,7 +78,7 @@ The absence of a routed work item is not a divergence and the guard never requir
 
 1. Read the complete investigation result and complete the visual review before declaring either complete.
 2. Inventory only genuine unresolved choices that require the captain, and find the task each one gates.
-3. Hold that task as owner - or create one captain-held task for the review's open questions - with a concise reason carrying the question and options, scope, cost per hour, and reminder time.
+3. Hold that task as owner at its first decision event - or create one captain-held task for the review's open questions - with a concise reason carrying the question and options, scope, cost per hour, and reminder time.
 4. Run `complete` with the full captain-held inventory for that review pass.
 5. Relay the choices to the captain as decisions from Bearings' Captain's Call section under `AGENTS.md` section 9; do not use the word hold in captain chat.
 6. Close an owner call only through `answer` or a channel that feeds `answers`, record reconciliation through `reconcile note`, use `--until` when the captain defers it, or confirm a channel already closed it.
