@@ -187,6 +187,18 @@ fi
 # written is reported as actionable, and bin/fm-inactive-reconcile.sh still
 # delivers the child's own ready line on the next supervision poll.
 READY_LINE="done [key=child-pr-$ID]: child $ID PR ready: $URL"
+if [ -e "$STATE/$ID.stage" ] || [ -L "$STATE/$ID.stage" ]; then
+  ACCEPTANCE_STATE=$(FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.py" ready-state "$ID") || exit 1
+  if [ "$ACCEPTANCE_STATE" = pending ]; then
+    READY_LINE="working [key=child-pr-open-$ID]: child $ID PR opened for review: $URL; acceptance evidence pending"
+  elif [ "$ACCEPTANCE_STATE" = ready ]; then
+    if FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.py" guard-ready "$ID" "$PR_HEAD"; then
+      READY_LINE="done [key=child-pr-accepted-$ID]: child $ID PR ready with acceptance evidence: $URL"
+    else
+      READY_LINE="working [key=child-pr-open-$ID]: child $ID PR opened for review: $URL; acceptance evidence stale"
+    fi
+  fi
+fi
 PR_MODE=$(grep '^mode=' "$META" | tail -1 | cut -d= -f2- || true)
 PR_YOLO=$(grep '^yolo=' "$META" | tail -1 | cut -d= -f2- || true)
 [ -z "$PR_MODE" ] || READY_LINE="$READY_LINE mode=$(fm_parent_channel_clean_note "$PR_MODE")"

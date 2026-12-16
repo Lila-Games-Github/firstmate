@@ -1950,7 +1950,11 @@ async function electronInvoke(channel, payload, computer) {
       return current ? null : projectedSnapshot(snapshot);
     }
     if (channel === 'threads:send' || channel === 'threads:sendMessage') {
-      if (current && channel === 'threads:send') throw new Error("No handler registered for 'threads:send'");
+      if (current && channel === 'threads:send') {
+        // Playbot from mid-December 2026 words a missing channel differently.
+        if (readFileOr(path.join(process.env.FIXTURE_ROOT, 'ipc-unknown-wording'), '')) throw new Error("Error invoking remote method 'threads:send': Error: Unknown IPC channel: threads:send");
+        throw new Error("No handler registered for 'threads:send'");
+      }
       if (!current && channel === 'threads:sendMessage') throw new Error("No handler registered for 'threads:sendMessage'");
       // A legacy Playbot returns nothing here, which is what leaves delivery
       // unconfirmed; a modern one returns the thread snapshot and holds the
@@ -2637,6 +2641,19 @@ if (calls.map(call => call.channel).join(',') !== 'threads:send,threads:launch,t
 if (calls[3].payload.steerIfRunning !== false || calls[3].payload.text !== 'Current send') process.exit(1);
 if (JSON.parse(process.env.OUT).result.structuredContent.delivery.state !== 'sending') process.exit(1);
 NODE
+
+rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
+printf '1\n' > "$FIXTURE_ROOT/ipc-unknown-wording"
+out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"send_message\",\"arguments\":{\"project\":$worker_json,\"workspace\":\"ws-worker\",\"thread\":\"Greeting\",\"message\":\"Unknown channel send\"}}}")
+OUT="$out" CALLS="$FIXTURE_ROOT/ipc-calls.jsonl" node --no-warnings <<'NODE' || fail "send_message did not fall back to sendMessage on Unknown IPC channel"
+const fs = require('node:fs');
+const calls = fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n').map(JSON.parse);
+if (calls.map(call => call.channel).join(',') !== 'threads:send,threads:launch,threads:launchTask,threads:sendMessage,threads:getSnapshot') process.exit(1);
+if (calls[3].payload.steerIfRunning !== false || calls[3].payload.text !== 'Unknown channel send') process.exit(1);
+if (JSON.parse(process.env.OUT).result.structuredContent.delivery.state !== 'sending') process.exit(1);
+NODE
+rm -f "$FIXTURE_ROOT/ipc-unknown-wording"
+pass "fm-playbot-lanes: Unknown IPC channel wording falls back to threads:sendMessage"
 
 rm -f "$FIXTURE_ROOT/ipc-calls.jsonl"
 out=$(rpc "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"create_workspace\",\"arguments\":{\"project\":$worker_json,\"name\":\"current-iso\",\"baseBranch\":\"main\",\"branch\":\"fm-current-branch\"}}}")
@@ -4448,6 +4465,7 @@ original_fm_home=$FM_HOME_FIXTURE
 FM_HOME_FIXTURE="$FIXTURE_ROOT/lane-task-home"
 mkdir -p "$FM_HOME_FIXTURE/state" "$FM_HOME_FIXTURE/data/fm-lane-identity" "$FM_HOME_FIXTURE/config"
 printf 'Lane task brief\n' > "$FM_HOME_FIXTURE/data/fm-lane-identity/brief.md"
+printf '%s\n' '{"rules":[{"id":"route","when":"lane task","use":{"surface":"playbot","model":"gpt-6-astra","effort":"medium"}}]}' > "$FM_HOME_FIXTURE/config/crew-dispatch.json"
 tasks-axi add fm-lane-identity "Lane identity regression" --kind ship --queue \
   --file "$FM_HOME_FIXTURE/data/backlog.md" >/dev/null || fail "could not create lane backlog fixture"
 lane_engine_ipc_before=$(wc -l < "$FIXTURE_ROOT/ipc-calls.jsonl")
@@ -4464,7 +4482,23 @@ tasks-axi show fm-lane-identity --file "$FM_HOME_FIXTURE/data/backlog.md" > "$FI
   || fail "could not read engine-refused lane backlog"
 assert_grep 'state: queued' "$FIXTURE_ROOT/lane-engine-refused.out" "engine-refused dispatch changed the lane backlog"
 pass "fm-playbot-lanes: engine refusal precedes lane creation and leaves task identity untouched"
-out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"landingBranch\":\"main\",\"project\":$worker_json,\"newWorkspace\":{\"branch\":\"fm-lane-identity\"},\"title\":\"Lane identity\",\"message\":\"Do the lane task\",\"taskId\":\"fm-lane-identity\",\"mode\":\"no-mistakes\",\"routingRule\":\"example lane rule\",\"routingReason\":\"fixture resolved route\",\"model\":\"gpt-6-astra\",\"reasoningEffort\":\"medium\"}")
+lane_engine_ipc_before=$(wc -l < "$FIXTURE_ROOT/ipc-calls.jsonl")
+mv "$FM_HOME_FIXTURE/config/crew-dispatch.json" "$FIXTURE_ROOT/saved-lane-dispatch.json"
+ln -s "$FIXTURE_ROOT/missing-lane-dispatch.json" "$FM_HOME_FIXTURE/config/crew-dispatch.json"
+out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"engineDependent\":false,\"landingBranch\":\"main\",\"project\":$worker_json,\"newWorkspace\":{\"branch\":\"fm-lane-identity\"},\"message\":\"Do the lane task\",\"taskId\":\"fm-lane-identity\",\"mode\":\"no-mistakes\"}")
+assert_contains "$out" 'routing launch refused' "broken dispatch config link bypassed lane routing"
+[ "$(wc -l < "$FIXTURE_ROOT/ipc-calls.jsonl")" -eq "$lane_engine_ipc_before" ] || fail "broken config contacted Playbot"
+rm "$FM_HOME_FIXTURE/config/crew-dispatch.json"
+mv "$FIXTURE_ROOT/saved-lane-dispatch.json" "$FM_HOME_FIXTURE/config/crew-dispatch.json"
+out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"engineDependent\":false,\"landingBranch\":\"main\",\"project\":$worker_json,\"newWorkspace\":{\"branch\":\"fm-lane-identity\"},\"message\":\"Do the lane task\",\"taskId\":\"fm-lane-identity\",\"mode\":\"no-mistakes\",\"model\":\"gpt-6-astra\",\"reasoningEffort\":\"medium\"}")
+assert_contains "$out" 'routing launch refused: refuse: invalid local input' "missing enrolled lane decision was not refused"
+[ "$(wc -l < "$FIXTURE_ROOT/ipc-calls.jsonl")" -eq "$lane_engine_ipc_before" ] || fail "missing decision contacted Playbot"
+printf '%s\n' '{"status":"clear","rule":"route","routing_rule":"route","chosen":{"profile":{"surface":"playbot","model":"gpt-6-astra","effort":"medium"}}}' > "$FIXTURE_ROOT/lane-routing-result.json"
+python3 "$ROOT/bin/fm-routing-decision.py" write --home "$FM_HOME_FIXTURE" --task fm-lane-identity --brief "$FM_HOME_FIXTURE/data/fm-lane-identity/brief.md" --config "$FM_HOME_FIXTURE/config/crew-dispatch.json" --record "$FM_HOME_FIXTURE/data/fm-lane-identity/routing-decision.json" --result "$FIXTURE_ROOT/lane-routing-result.json" || fail "could not write lane decision fixture"
+out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"engineDependent\":false,\"landingBranch\":\"main\",\"project\":$worker_json,\"newWorkspace\":{\"branch\":\"fm-lane-identity\"},\"message\":\"Do the lane task\",\"taskId\":\"fm-lane-identity\",\"mode\":\"no-mistakes\"}")
+assert_contains "$out" 'profile differs from decision' "contradicting lane decision was not refused"
+[ "$(wc -l < "$FIXTURE_ROOT/ipc-calls.jsonl")" -eq "$lane_engine_ipc_before" ] || fail "contradicting decision contacted Playbot"
+out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"landingBranch\":\"main\",\"project\":$worker_json,\"newWorkspace\":{\"branch\":\"fm-lane-identity\"},\"title\":\"Lane identity\",\"message\":\"Do the lane task\",\"taskId\":\"fm-lane-identity\",\"mode\":\"no-mistakes\",\"routingRule\":\"route\",\"model\":\"gpt-6-astra\",\"reasoningEffort\":\"medium\"}")
 OUT="$out" node --no-warnings <<'NODE' || fail "PL-021: brief/backlog dispatch without metadata failed to arm: $out"
 const value = JSON.parse(process.env.OUT).result.structuredContent;
 if (value.supervision.armed !== true) process.exit(1);
@@ -4483,10 +4517,38 @@ const meta = Object.fromEntries(fs.readFileSync(process.env.META, 'utf8').trim()
 if (meta.kind !== 'lane' || meta.playbot_thread !== process.env.THREAD || meta.playbot_workspace !== process.env.WORKSPACE) process.exit(1);
 if (meta.landing_branch !== 'main' || !meta.spawn_gen || !fs.existsSync(meta.worktree)) process.exit(1);
 if (meta.mode !== 'no-mistakes') process.exit(1);
-if (meta.routing_rule !== 'example lane rule' || meta.routing_reason !== 'fixture resolved route') process.exit(1);
+if (meta.routing_rule !== 'route' || meta.routing_outcome !== 'clear-adhered') process.exit(1);
 if (meta.routing_provider !== 'playbot' || meta.routing_harness !== 'playbot' || !/^\d+$/.test(meta.routing_started_at)) process.exit(1);
 if (meta.routing_model !== 'gpt-6-astra' || meta.routing_effort !== 'medium' || !meta.routing_instance_id) process.exit(1);
 NODE
+mkdir -p "$FM_HOME_FIXTURE/data/fm-lane-owner"
+printf 'Existing chat owner override brief\n' > "$FM_HOME_FIXTURE/data/fm-lane-owner/brief.md"
+tasks-axi add fm-lane-owner "Existing chat owner override" --kind ship --queue --file "$FM_HOME_FIXTURE/data/backlog.md" >/dev/null || fail "could not stage owner override task"
+printf '%s\n' '{"rules":[],"default":{"surface":"playbot","model":"gpt-6.2-sol","effort":"medium"}}' > "$FM_HOME_FIXTURE/config/crew-dispatch.json"
+printf '%s\n' '{"status":"clear","rule":"default","routing_rule":"default","chosen":{"profile":{"surface":"playbot","model":"gpt-6.2-sol","effort":"medium"}}}' > "$FIXTURE_ROOT/lane-owner-result.json"
+python3 "$ROOT/bin/fm-routing-decision.py" write --home "$FM_HOME_FIXTURE" --task fm-lane-owner --brief "$FM_HOME_FIXTURE/data/fm-lane-owner/brief.md" --config "$FM_HOME_FIXTURE/config/crew-dispatch.json" --record "$FM_HOME_FIXTURE/data/fm-lane-owner/routing-decision.json" --result "$FIXTURE_ROOT/lane-owner-result.json" || fail "could not write owner override decision"
+out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"engineDependent\":false,\"project\":$worker_json,\"thread\":\"$lane_identity_thread\",\"message\":\"Continue existing chat with owner override\",\"taskId\":\"fm-lane-owner\",\"mode\":\"no-mistakes\",\"routingCategory\":\"owner\",\"routingReason\":\"owner selected the existing chat\"}")
+OUT="$out" node --no-warnings <<'NODE' || fail "existing Playbot chat owner override did not dispatch: $out"
+if (JSON.parse(process.env.OUT).result?.structuredContent?.supervision?.armed !== true) process.exit(1);
+NODE
+assert_grep 'routing_outcome=owner-override' "$FM_HOME_FIXTURE/state/fm-lane-owner.meta" "existing chat owner override lacked outcome"
+pass "fm-playbot-lanes: categorized owner override reaches an existing chat and records its decision"
+mkdir -p "$FM_HOME_FIXTURE/data/fm-lane-off"
+printf 'Existing chat resolver off brief\n' > "$FM_HOME_FIXTURE/data/fm-lane-off/brief.md"
+tasks-axi add fm-lane-off "Existing chat resolver off" --kind ship --queue --file "$FM_HOME_FIXTURE/data/backlog.md" >/dev/null || fail "could not stage resolver-off task"
+printf '%s\n' '{"status":"off","reason":"resolver disabled"}' > "$FIXTURE_ROOT/lane-off-result.json"
+python3 "$ROOT/bin/fm-routing-decision.py" write --home "$FM_HOME_FIXTURE" --task fm-lane-off --brief "$FM_HOME_FIXTURE/data/fm-lane-off/brief.md" --config "$FM_HOME_FIXTURE/config/crew-dispatch.json" --record "$FM_HOME_FIXTURE/data/fm-lane-off/routing-decision.json" --result "$FIXTURE_ROOT/lane-off-result.json" || fail "could not write resolver-off decision"
+out=$(FM_TEST_PRESERVE_TASK_IDENTITY=1 home_dispatch "{\"engineDependent\":false,\"project\":$worker_json,\"thread\":\"$lane_identity_thread\",\"message\":\"Continue existing chat after resolver off\",\"taskId\":\"fm-lane-off\",\"mode\":\"no-mistakes\"}")
+OUT="$out" node --no-warnings <<'NODE' || fail "existing Playbot chat resolver-off fallback did not dispatch: $out"
+if (JSON.parse(process.env.OUT).result?.structuredContent?.supervision?.armed !== true) process.exit(1);
+NODE
+assert_grep 'routing_outcome=recorded-fallback' "$FM_HOME_FIXTURE/state/fm-lane-off.meta" "resolver-off lane lacked fallback outcome"
+assert_grep 'routing_reason=resolver disabled' "$FM_HOME_FIXTURE/state/fm-lane-off.meta" "resolver-off lane lost fallback reason"
+pass "fm-playbot-lanes: recorded resolver-off falls back on an existing chat with its reason"
+if [ "${FM_PLAYBOT_ROUTING_ONLY:-0}" = 1 ]; then
+  exit 0
+fi
+rm -f "$FM_HOME_FIXTURE/config/crew-dispatch.json"
 mkdir -p "$FIXTURE_ROOT/lane-append-meta"
 lane_append_meta="$FIXTURE_ROOT/lane-append-meta/fm-lane-identity.meta"
 cp "$FM_HOME_FIXTURE/state/fm-lane-identity.meta" "$lane_append_meta"

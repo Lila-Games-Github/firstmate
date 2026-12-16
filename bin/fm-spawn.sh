@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
-# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--landing-branch <branch>] [--base-health-receipt <path>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--routing-rule <matched-rule>|--routing-reason <manual-override-reason>] [--routing-provider <provider>]
+# Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--landing-branch <branch>] [--base-health-receipt <path>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--routing-rule <matched-rule>|--routing-reason <override-reason> --routing-category <owner|fallback>] [--routing-provider <provider>] [--routing-approval <reason>]
 #        Add --fresh-reader-override-reason <reason> only for a reviewed, explicit exception to the pre-send read.
 #   Before a fresh ship or scout is sent, fm-fresh-reader.py inspects the task
 #   instructions for concrete numbers or a named one-way action and asks one
 #   cheap model read against only the Captain's intent and instructions.
 #   Findings and unavailable reads refuse; a reasoned override is recorded.
-#        fm-spawn.sh <task-id> <project-dir> --scout [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--routing-rule <matched-rule>|--routing-reason <manual-override-reason>] [--routing-provider <provider>]
+#        fm-spawn.sh <task-id> <project-dir> --scout [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--routing-rule <matched-rule>|--routing-reason <override-reason> --routing-category <owner|fallback>] [--routing-provider <provider>] [--routing-approval <reason>]
 #        fm-spawn.sh <task-id> [<firstmate-home>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--backend <name>] [--routing-reason <manual-selection-reason>] [--routing-provider <provider>] --secondmate
 #   Fresh local dispatches check the selected provider's prepaid USD credits
 #   from the same quota-axi JSON snapshot recorded in task metadata. The floor
@@ -464,6 +464,8 @@
 # success line and state/<id>.meta omit them.
 # Every fresh spawn or relaunch records a new spawn_gen= incarnation token so durable
 # consumers can distinguish a replacement worker that reuses the same task id.
+# routing_spawn_gens= retains those tokens within one routing_instance_id= so
+# the routing ledger can bind farm receipts across relaunches without a task-id scan.
 # When the home session's frozen trace-context decision is enabled (see
 # docs/configuration.md and bin/fm-trace-context-lib.sh), the meta also records
 # one W3C traceparent= carrier, the same value injected into the pane as
@@ -657,6 +659,8 @@ TRACEPARENT_ARG=
 ROUTING_RULE=
 ROUTING_REASON=
 ROUTING_PROVIDER=
+ROUTING_CATEGORY=
+ROUTING_APPROVAL=
 FRESH_READER_OVERRIDE_REASON=
 FRESH_READER_OVERRIDE_SET=0
 HARNESS_SET=0
@@ -719,6 +723,8 @@ for a in "$@"; do
     routing-rule) ROUTING_RULE=$a ;;
     routing-reason) ROUTING_REASON=$a ;;
     routing-provider) ROUTING_PROVIDER=$a ;;
+    routing-category) ROUTING_CATEGORY=$a ;;
+    routing-approval) ROUTING_APPROVAL=$a ;;
     fresh-reader-override-reason) FRESH_READER_OVERRIDE_REASON=$a; FRESH_READER_OVERRIDE_SET=1 ;;
     *)
       echo "error: internal parser state for --$want_value" >&2
@@ -789,6 +795,10 @@ for a in "$@"; do
   --routing-reason=*) ROUTING_REASON=${a#--routing-reason=} ;;
   --routing-provider) want_value=routing-provider ;;
   --routing-provider=*) ROUTING_PROVIDER=${a#--routing-provider=} ;;
+  --routing-category) want_value=routing-category ;;
+  --routing-category=*) ROUTING_CATEGORY=${a#--routing-category=} ;;
+  --routing-approval) want_value=routing-approval ;;
+  --routing-approval=*) ROUTING_APPROVAL=${a#--routing-approval=} ;;
   --fresh-reader-override-reason) want_value='fresh-reader-override-reason' ;;
   --fresh-reader-override-reason=*) FRESH_READER_OVERRIDE_REASON=${a#--fresh-reader-override-reason=}; FRESH_READER_OVERRIDE_SET=1 ;;
   *) POS+=("$a") ;;
@@ -848,11 +858,11 @@ fi
   echo "error: --traceparent requires a non-empty value" >&2
   exit 1
 }
-if [ -n "$ROUTING_RULE" ] && [ -n "$ROUTING_REASON" ]; then
-  echo "error: --routing-rule and --routing-reason are mutually exclusive" >&2
+if [ -n "$ROUTING_RULE" ] && [ -n "$ROUTING_REASON" ] && [ -z "$ROUTING_CATEGORY" ]; then
+  echo "error: --routing-rule and --routing-reason together require --routing-category" >&2
   exit 1
 fi
-for routing_value in "$ROUTING_RULE" "$ROUTING_REASON" "$ROUTING_PROVIDER"; do
+for routing_value in "$ROUTING_RULE" "$ROUTING_REASON" "$ROUTING_PROVIDER" "$ROUTING_CATEGORY" "$ROUTING_APPROVAL"; do
   case "$routing_value" in
   *$'\n'* | *$'\r'* | *$'\t'*)
     echo "error: routing arguments must be single-line values" >&2
@@ -860,7 +870,7 @@ for routing_value in "$ROUTING_RULE" "$ROUTING_REASON" "$ROUTING_PROVIDER"; do
     ;;
   esac
 done
-if [ "$RELAUNCH" -eq 1 ] && { [ -n "$ROUTING_RULE" ] || [ -n "$ROUTING_REASON" ] || [ -n "$ROUTING_PROVIDER" ]; }; then
+if [ "$RELAUNCH" -eq 1 ] && { [ -n "$ROUTING_RULE" ] || [ -n "$ROUTING_REASON" ] || [ -n "$ROUTING_PROVIDER" ] || [ -n "$ROUTING_CATEGORY" ] || [ -n "$ROUTING_APPROVAL" ]; }; then
   echo "error: relaunch preserves the original routing decision" >&2
   exit 1
 fi
@@ -1531,6 +1541,8 @@ if [ "${#POS[@]}" -gt 0 ] && [ "${POS[0]}" != "$idpart" ] && case "$idpart" in *
   [ -z "$ROUTING_RULE" ] || shared_args+=(--routing-rule "$ROUTING_RULE")
   [ -z "$ROUTING_REASON" ] || shared_args+=(--routing-reason "$ROUTING_REASON")
   [ -z "$ROUTING_PROVIDER" ] || shared_args+=(--routing-provider "$ROUTING_PROVIDER")
+  [ -z "$ROUTING_CATEGORY" ] || shared_args+=(--routing-category "$ROUTING_CATEGORY")
+  [ -z "$ROUTING_APPROVAL" ] || shared_args+=(--routing-approval "$ROUTING_APPROVAL")
   [ -z "$FRESH_READER_OVERRIDE_REASON" ] || shared_args+=(--fresh-reader-override-reason "$FRESH_READER_OVERRIDE_REASON")
   [ -z "$BACKEND_ARG" ] || shared_args+=(--backend "$BACKEND_ARG")
   # One delivery contract applies to every pair in a batch, exactly like the shared
@@ -2888,6 +2900,24 @@ if [ "$RELAUNCH" -eq 0 ]; then
   fi
   if [ "$CREDIT_PREPAID" -eq 1 ] && [ -z "$CREDIT_BALANCE" ]; then
     echo "warning: $ROUTING_PROVIDER prepaid credit balance unreadable (${ROUTING_QUOTA_REASON:-credits-unreadable}); prepaid credit floor was not checked, proceeding" >&2
+  fi
+fi
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && { [ -e "$CONFIG/crew-dispatch.json" ] || [ -L "$CONFIG/crew-dispatch.json" ]; }; then
+  routing_args=(--home "$FM_HOME" --task "$ID" --brief "$BRIEF" --config "$CONFIG/crew-dispatch.json" --record "$DATA/$ID/routing-decision.json" --harness "$HARNESS")
+  [ -z "$MODEL" ] || routing_args+=(--model "$MODEL")
+  [ -z "$EFFORT" ] || routing_args+=(--effort "$EFFORT")
+  [ -z "$ROUTING_PROVIDER" ] || routing_args+=(--provider "$ROUTING_PROVIDER")
+  [ -z "$ROUTING_RULE" ] || routing_args+=(--routing-rule "$ROUTING_RULE")
+  [ -z "$ROUTING_CATEGORY" ] || routing_args+=(--override-category "$ROUTING_CATEGORY")
+  [ -z "$ROUTING_REASON" ] || routing_args+=(--override-reason "$ROUTING_REASON")
+  [ -z "$ROUTING_APPROVAL" ] || routing_args+=(--approval-reason "$ROUTING_APPROVAL")
+  ROUTING_VERDICT=$(python3 "$SCRIPT_DIR/fm-routing-decision.py" launch "${routing_args[@]}") || {
+    echo "error: routing launch refused for $ID: $ROUTING_VERDICT" >&2
+    exit 1
+  }
+  ROUTING_OUTCOME=${ROUTING_VERDICT#pass: }
+  if [ "$ROUTING_OUTCOME" = recorded-fallback ] && [ -z "$ROUTING_REASON" ]; then
+    ROUTING_REASON=$(jq -r '(.selection_reason // "recorded resolver outcome") | gsub("[\\r\\n\\t]"; " ")' "$DATA/$ID/routing-decision.json")
   fi
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
@@ -4828,7 +4858,7 @@ preserve_relaunch_meta() {
 }
 preserve_relaunch_routing_meta() {
   awk -F= '
-    $1 ~ /^routing_/ && $1 != "routing_relaunches" && $1 != "routing_harness_history"
+    $1 ~ /^routing_/ && $1 != "routing_relaunches" && $1 != "routing_harness_history" && $1 != "routing_spawn_gens"
   ' "$RELAUNCH_META"
 }
 {
@@ -4847,23 +4877,30 @@ preserve_relaunch_routing_meta() {
   echo "effort=${EFFORT:-default}"
   if [ "$RELAUNCH" -eq 0 ]; then
     echo "routing_rule=${ROUTING_RULE:-manual}"
-    if [ -n "$ROUTING_RULE" ]; then
-      echo "routing_reason="
-    else
-      echo "routing_reason=${ROUTING_REASON:-reason-not-recorded}"
-    fi
+    echo "routing_reason=${ROUTING_REASON:-reason-not-recorded}"
     echo "routing_provider=$ROUTING_PROVIDER"
+    [ -z "$ROUTING_CATEGORY" ] || echo "routing_category=$ROUTING_CATEGORY"
+    [ -z "$ROUTING_APPROVAL" ] || echo "routing_approval=$ROUTING_APPROVAL"
+    [ -z "${ROUTING_OUTCOME:-}" ] || echo "routing_outcome=$ROUTING_OUTCOME"
     echo "routing_harness=$HARNESS"
     echo "routing_harness_history=$HARNESS"
     echo "routing_model=${MODEL:-default}"
     echo "routing_effort=${EFFORT:-default}"
     echo "routing_started_at=$(date +%s)"
     echo "routing_instance_id=$SPAWN_GEN"
+    echo "routing_spawn_gens=$SPAWN_GEN"
     [ -z "$ROUTING_QUOTA" ] || echo "routing_quota=$ROUTING_QUOTA"
     echo "routing_quota_reason=$ROUTING_QUOTA_REASON"
     echo "routing_relaunches=0"
   else
     preserve_relaunch_routing_meta
+    ROUTING_GENS=$(fm_meta_get "$RELAUNCH_META" routing_spawn_gens 2>/dev/null || true)
+    if [ -z "$ROUTING_GENS" ]; then
+      ROUTING_GENS=$(fm_meta_get "$RELAUNCH_META" routing_instance_id 2>/dev/null || true)
+      OLD_GEN=$(fm_meta_get "$RELAUNCH_META" spawn_gen 2>/dev/null || true)
+      [ -z "$OLD_GEN" ] || [ "$OLD_GEN" = "$ROUTING_GENS" ] || ROUTING_GENS="${ROUTING_GENS:+$ROUTING_GENS,}$OLD_GEN"
+    fi
+    echo "routing_spawn_gens=${ROUTING_GENS:+$ROUTING_GENS,}$SPAWN_GEN"
     echo "routing_relaunches=$(($(fm_meta_get "$RELAUNCH_META" routing_relaunches 2>/dev/null || echo 0) + 1))"
     ROUTING_HISTORY=$(fm_meta_get "$RELAUNCH_META" routing_harness_history 2>/dev/null || true)
     echo "routing_harness_history=${ROUTING_HISTORY:+$ROUTING_HISTORY,}$HARNESS"

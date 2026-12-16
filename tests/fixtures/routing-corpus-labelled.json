@@ -1,0 +1,317 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "case-01",
+      "brief": "# Task\nAdd the approved icon to the scene and update the asset manifest.\n",
+      "expected_rule": "frogpile-asset-integration",
+      "when_sha256": "601db6a35494100fa4f48483aaf0bdd9552e8254ddecfa6c975e8272c38fb8a5",
+      "recorded": {
+        "choice": "frogpile-asset-integration",
+        "confidence": 0.91,
+        "probabilities": {
+          "frogpile-asset-integration": 0.92,
+          "frogpile-bounded-implementation": 0.01,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.0,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.0,
+          "non-frogpile-normal": 0.05,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 0.0,
+          "default": 0.02
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-02",
+      "brief": "# Task\nImplement the already specified pause control in one service.\n",
+      "expected_rule": "frogpile-bounded-implementation",
+      "when_sha256": "566a254e0f973d8e200442fb7d02a2b3200f56a85bf99be597adab93bb6b6e11",
+      "recorded": {
+        "choice": "frogpile-bounded-implementation",
+        "confidence": 0.78,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.8,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.0,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.0,
+          "non-frogpile-normal": 0.16,
+          "long-mechanical-work": 0.02,
+          "routine-check-scouts": 0.0,
+          "default": 0.02
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-03",
+      "brief": "# Task\nWrite the interaction contract for a new menu from the supplied references.\n",
+      "expected_rule": "frogpile-contract-writing",
+      "when_sha256": "b2db42e3f3fb72cfd1ea6f8e27954c7edbaa4390ab0b28b86180b5ef21dfe2d4",
+      "recorded": {
+        "choice": "frogpile-contract-writing",
+        "confidence": 0.77,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.79,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.16,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.02,
+          "non-frogpile-normal": 0.01,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 0.0,
+          "default": 0.02
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-04",
+      "brief": "# Task\nReproduce the intermittent save failure and report its root cause.\n",
+      "expected_rule": "frogpile-bug-diagnosis",
+      "when_sha256": "62937385841cd30aeade1e01941f1e32579c2601e41862a163bffa5ba3da36c5",
+      "recorded": {
+        "choice": "frogpile-bug-diagnosis",
+        "confidence": 0.57,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.6,
+          "frogpile-high-thinking": 0.01,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.02,
+          "non-frogpile-normal": 0.0,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 0.3,
+          "default": 0.07
+        }
+      },
+      "expected_status": "ambiguous"
+    },
+    {
+      "id": "case-05",
+      "brief": "# Task\nReconcile the product board and workbook before defining the scoring rules.\n",
+      "expected_rule": "frogpile-high-thinking",
+      "when_sha256": "4cba34d9b258308515be6fe4e06081249b0f0d894160d663aff5efcb47f68413",
+      "recorded": {
+        "choice": "frogpile-high-thinking",
+        "confidence": 0.83,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.84,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.14,
+          "non-frogpile-normal": 0.0,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 0.0,
+          "default": 0.02
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-06",
+      "brief": "# Task\nRead the supplied skill as a fresh worker and report which references it directs you to.\n",
+      "expected_rule": "skill-evals",
+      "when_sha256": "ec219ada10dabdb73cc6b36edc648f1409a517c64468e4074b18dafeeece1955",
+      "recorded": {
+        "choice": "skill-evals",
+        "confidence": 1.0,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.0,
+          "skill-evals": 1.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.0,
+          "non-frogpile-normal": 0.0,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 0.0,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-07",
+      "brief": "# Task\nReview another worker’s completed scene against the accepted close-up reference.\n",
+      "expected_rule": "frogpile-independent-audit",
+      "when_sha256": "598dc7f450bbd353bd38f9b276a6145dcc716b87296279895b7cc703fc629433",
+      "recorded": {
+        "choice": "frogpile-independent-audit",
+        "confidence": 0.76,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.0,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.78,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.0,
+          "non-frogpile-normal": 0.01,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 0.17,
+          "default": 0.04
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-08",
+      "brief": "# Task\nWork with the product owner on the urgent submission blocker.\n",
+      "expected_rule": "focused-urgent-worker",
+      "when_sha256": "6ff1753e99ea583e2a6883ac87c144a1619a1bb3b4cbf197aa2a7efa1ffbb4a9",
+      "recorded": {
+        "choice": "focused-urgent-worker",
+        "confidence": 0.73,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.02,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.75,
+          "non-frogpile-high-thinking": 0.01,
+          "non-frogpile-normal": 0.01,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 0.0,
+          "default": 0.21
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-09",
+      "brief": "# Task\nDesign the migration plan for a routing subsystem with unresolved architecture choices.\n",
+      "expected_rule": "non-frogpile-high-thinking",
+      "when_sha256": "0c2b92bb065e7686bab3d73c54b52716fcc5eb8eb05d21184fbe9ab8b7ad5c74",
+      "recorded": {
+        "choice": "non-frogpile-high-thinking",
+        "confidence": 0.74,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.21,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.76,
+          "non-frogpile-normal": 0.0,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 0.0,
+          "default": 0.03
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-10",
+      "brief": "# Task\nApply the specified small change to the command-line report.\n",
+      "expected_rule": "non-frogpile-normal",
+      "when_sha256": "dba23d1684268366340122a6207b4ee9ca8fe88af8fb67e8f40668c5a3acae4b",
+      "recorded": {
+        "choice": "non-frogpile-normal",
+        "confidence": 0.75,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.03,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.0,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.0,
+          "non-frogpile-normal": 0.77,
+          "long-mechanical-work": 0.02,
+          "routine-check-scouts": 0.01,
+          "default": 0.17
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-11",
+      "brief": "# Task\nRename the deprecated key across a large set of repetitive fixture files.\n",
+      "expected_rule": "long-mechanical-work",
+      "when_sha256": "f85093434872b73d63ad84b9fe1f40af764ec12a815e5b7e79d78a1055b7b9a0",
+      "recorded": {
+        "choice": "long-mechanical-work",
+        "confidence": 1.0,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.0,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.0,
+          "non-frogpile-normal": 0.0,
+          "long-mechanical-work": 1.0,
+          "routine-check-scouts": 0.0,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-12",
+      "brief": "# Task\nRun the existing weekly checklist and report the pass/fail receipt.\n",
+      "expected_rule": "routine-check-scouts",
+      "when_sha256": "c8d74fa2774dd5f2d21ff46850e2c57db52a5a0bf463b7d77528d6eba53eb02e",
+      "recorded": {
+        "choice": "routine-check-scouts",
+        "confidence": 1.0,
+        "probabilities": {
+          "frogpile-asset-integration": 0.0,
+          "frogpile-bounded-implementation": 0.0,
+          "frogpile-contract-writing": 0.0,
+          "frogpile-bug-diagnosis": 0.0,
+          "frogpile-high-thinking": 0.0,
+          "skill-evals": 0.0,
+          "frogpile-independent-audit": 0.0,
+          "focused-urgent-worker": 0.0,
+          "non-frogpile-high-thinking": 0.0,
+          "non-frogpile-normal": 0.0,
+          "long-mechanical-work": 0.0,
+          "routine-check-scouts": 1.0,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    }
+  ]
+}

@@ -29,7 +29,18 @@ Recover a genuinely stuck remote mate only through `bin/fm-spawn.sh <id> --secon
 
 Treat the digest's endpoint result as a presence signal, not proof that the task's work or validation run is gone.
 Read the targeted current state with `bin/fm-crew-state.sh <id>` before deciding to relaunch.
+A ticketed task needs the already-landed check below before relaunch or another validation attempt.
 A no-mistakes run matched to the crew's branch and current code remains authoritative when the endpoint is dead: handle a terminal or parked run through the normal lifecycle, and keep supervising an active run instead of creating a duplicate worker.
+
+### Already-landed ticket check
+
+Read the task's exact ticket IDs and acceptance items from its brief and linked ticket, and resolve the project's recorded landing branch.
+Use `gh-axi` to find candidate PR URLs by each exact ticket ID, then run `bin/fm-ticket-pr-check.sh <owner/repo> <landing-branch> <ticket-ids> <pr-url> [<pr-url>...]` to verify the exact references, merge state, and base branch.
+Read each candidate's diff and evidence with `gh-axi`.
+Compare the changed behavior and validation evidence with every acceptance item, and reconcile the corresponding task in Main's backlog or status records so ownership is explicit.
+A ticket in a title or body is only a search lead; a merged PR on another branch, partial coverage of a multi-card task, or unavailable scope or ownership evidence leaves delivery unconfirmed.
+When all acceptance items are covered by merged PRs on the landing branch and Main owns that delivered work, stop the duplicate resume or validation attempt and report the ticket IDs, full PR URLs, and ownership source to Main.
+When coverage is incomplete or uncertain, preserve the existing worker and evidence, identify the unproven items, and continue the ordinary recovery path for those items.
 
 When no authoritative run accounts for the task, inspect only its recorded backend and worktree inventory.
 Use `treehouse status` for treehouse-backed tmux, herdr, zellij, or cmux tasks, and use the recorded `orca_worktree_id=` and `terminal=` for Orca tasks.

@@ -1,0 +1,129 @@
+{
+  "rules": [
+    {
+      "id": "asset-integration",
+      "when": "Integrate an approved game asset into its manifest and scene.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "bounded-feature",
+      "when": "Implement one bounded feature from a settled product specification.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "contract-writing",
+      "when": "Write a visual or interaction contract and reference set.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "bug-diagnosis",
+      "when": "Reproduce and diagnose a reported product bug without implementing a fix.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "product-design",
+      "when": "Resolve ambiguous product design questions across conflicting sources.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "skill-evaluation",
+      "when": "Evaluate whether an agent skill guides a fresh reader to the correct references.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "independent-audit",
+      "when": "Independently audit a subsystem or visual result against its contract.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "owner-urgent",
+      "when": "Handle an urgent issue that the product owner is driving directly.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "general-design",
+      "when": "Investigate or design ambiguous work outside the product game.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "general-implementation",
+      "when": "Implement a bounded, well-understood change outside the product game.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "mechanical-volume",
+      "when": "Perform many similar mechanical edits with little independent reasoning.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    },
+    {
+      "id": "routine-check",
+      "when": "Run an established pass/fail checklist or recurring check.",
+      "use": {
+        "harness": "claude",
+        "model": "sonnet",
+        "effort": "medium"
+      },
+      "why": "Fixture route for stable rule identity."
+    }
+  ],
+  "default": {
+    "harness": "claude",
+    "model": "sonnet",
+    "effort": "medium"
+  }
+}

@@ -3,6 +3,7 @@
 
 Usage: fm-pr-comment-relay.py sweep [--dry-run]
        fm-pr-comment-relay.py register <task-id> <pr-url>
+       fm-pr-comment-relay.py subscribe-review <pr-url>
        fm-pr-comment-relay.py inspect <pr-url>
 
 bin/fm-watch.sh starts `sweep` detached at most once per FM_PR_COMMENT_RELAY_SECS
@@ -15,6 +16,16 @@ canonical GitHub pull request URL (https://github.com/<owner>/<repo>/pull/<n>).
 Any other pr= value, an invalid task id, or a symlinked record is rejected and
 never read from the forge. Remote second mates run their own watcher, so each
 home relays only its own tasks.
+`subscribe-review` separately registers a canonical PR URL reviewed by this
+home without recording pr= on a scout. It creates one URL-keyed subscription
+in state/pr-review-subscriptions/, retained after scout cleanup. The existing
+sweep delivers its new human comments as actionable supervisor check wakes,
+never to the finished review worker. A same-home implementation owner with
+pr= suppresses subscription wakes while present; the subscription persists
+when that owner leaves. Multiple review scouts share one subscription.
+Registration uses fm-check-register.sh's existing custom-check interface to
+keep supervision active even when no ordinary task remains. Its no-op shim is
+unregistered by the sweep after every subscription closes or merges.
 
 Items. For each PR the sweep reads its state, then the conversation comments
 (issues/<n>/comments), review summaries (pulls/<n>/reviews) and inline review
@@ -55,6 +66,13 @@ items are marked seen and none are sent, so enabling the relay never replays
 old threads. A malformed, foreign or symlinked cursor is refused for that task
 and reported. A merged or closed PR marks the cursor final and is never read
 again; a cursor whose meta is gone (task torn down) is removed.
+Review registration stores the current UTC second before returning success.
+Items with an earlier occurrence time are historical and marked seen; items
+in the registration second are eligible, including timestamp ties. Submitted
+reviews and their inline comments use the review's submission time when
+available. Review registration is idempotent while active, preserving seen
+items and the boundary. Closed subscriptions retire until explicitly
+re-registered; merged subscriptions cannot reopen.
 
 Failures. A forge read failure, refused cursor or failed delivery is retried on
 every later sweep. When the set of failing tasks goes from empty to non-empty
@@ -73,6 +91,7 @@ default 20, 1..120), FM_PR_COMMENT_RELAY_MAX_BODY (characters, default 6000).
 """
 import fcntl
 import glob
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -81,6 +100,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 
 SCHEMA = "fm-pr-comment-relay.v1"
 REPLY_MARKER = "<!-- firstmate-pr-reply -->"
@@ -95,6 +115,8 @@ OWN_HEADER_RE = re.compile(r"^(?:Re-review|Review)\b[^\n]{0,120}?\b[0-9a-f]{7,40
 TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 ITEM_RE = re.compile(r"^(comment|review|inline)-[0-9]{1,20}$")
 CODE = Path(__file__).resolve().parent
+REVIEW_SCHEMA = "fm-pr-review-subscription.v1"
+REVIEW_CHECK = "review-pr-subscriptions"
 
 
 def bounded(name, default, low, high):
@@ -106,7 +128,9 @@ def bounded(name, default, low, high):
 
 
 def parse_url(url):
-    match = URL_RE.match(url or "")
+    if not isinstance(url, str):
+        return None
+    match = URL_RE.match(url)
     if not match or match.group(2) in (".", ".."):
         return None
     return match.group(1), match.group(2), int(match.group(3))
@@ -356,6 +380,152 @@ def append_wake(state, payload):
                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True, timeout=60)
 
 
+def review_path(state, url):
+    return state / "pr-review-subscriptions" / (hashlib.sha256(url.encode()).hexdigest() + ".json")
+
+
+def review_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        result = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return result if result.tzinfo else None
+    except ValueError:
+        return None
+
+
+def load_review(path):
+    if path.is_symlink() or not path.is_file():
+        raise ValueError("subscription is not a regular file")
+    try:
+        row = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError("subscription is not valid JSON") from exc
+    if (not isinstance(row, dict) or row.get("schema") != REVIEW_SCHEMA
+            or not parse_url(row.get("url")) or review_path(path.parent.parent, row["url"]) != path
+            or review_time(row.get("boundary")) is None
+            or not isinstance(row.get("seen"), list)
+            or not all(isinstance(item, str) and ITEM_RE.match(item) for item in row["seen"])
+            or row.get("final") not in (None, "CLOSED", "MERGED")):
+        raise ValueError("subscription failed validation")
+    return row
+
+
+def review_message(url, kind, row):
+    user = row.get("user") if isinstance(row.get("user"), dict) else {}
+    body = row.get("body") or ""
+    limit = bounded("FM_PR_COMMENT_RELAY_MAX_BODY", 6000, 200, 60000)
+    if len(body) > limit:
+        body = body[:limit] + " [truncated; read the PR]"
+    return "check: reviewed PR comment: %s by %s (%s-%s): %s" % (
+        url, user.get("login") or "unknown", kind, row["id"], body)
+
+
+def review_wake_and_save(state, path, cursor, item, payload):
+    """Keep queue acknowledgement outside the append-to-cursor commit window."""
+    fd, staged = tempfile.mkstemp(prefix=".review-wake.", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w") as handle:
+            json.dump(cursor, handle, sort_keys=True)
+            handle.write("\n")
+        os.chmod(staged, 0o600)
+        script = ('. "$1/fm-wake-lib.sh" && fm_lock_acquire_wait "$FM_WAKE_QUEUE_LOCK" && '
+                  'trap "" INT TERM HUP && fm_wake_append_locked check "$3" "$4" && '
+                  'mv "$5" "$6"; rc=$?; fm_lock_release "$FM_WAKE_QUEUE_LOCK"; exit "$rc"')
+        key = "review-pr:" + path.stem + ":" + item
+        env = dict(os.environ, FM_STATE_OVERRIDE=str(state))
+        done = subprocess.run(["bash", "-c", script, "fm-pr-comment-relay", str(CODE), str(state),
+                               key, payload, staged, str(path)], env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                              timeout=60, check=False)
+        if done.returncode:
+            raise OSError("wake append failed: " + done.stderr.strip()[:200])
+    finally:
+        if os.path.exists(staged):
+            os.unlink(staged)
+
+
+def review_check(state, active):
+    """Use the existing custom-check registration to keep an idle home supervised."""
+    check = state / (REVIEW_CHECK + ".check.sh")
+    trust = state / (REVIEW_CHECK + ".check-trust")
+    env = dict(os.environ, FM_STATE_OVERRIDE=str(state))
+    if active:
+        body = "#!/usr/bin/env bash\nexit 0\n"
+        if os.path.lexists(check):
+            if check.is_symlink() or not check.is_file() or check.read_text() != body:
+                raise ValueError("review supervision check is not the registered shim")
+        else:
+            atomic_write(check, body)
+            check.chmod(0o700)
+        command = "fm-check-register.sh"
+    else:
+        if not os.path.lexists(check) and not os.path.lexists(trust):
+            return
+        command = "fm-check-unregister.sh"
+    done = subprocess.run([str(CODE / command), REVIEW_CHECK], env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+                          timeout=60, check=False)
+    if done.returncode:
+        raise OSError("review supervision %s failed: %s" % (command, done.stderr.strip()[:200]))
+
+
+def relay_review(state, data_dir, path, owners, dry):
+    cursor = load_review(path)
+    url = cursor["url"]
+    report = {"review": url, "items": 0, "sent": 0, "skipped": {}, "error": None}
+    if cursor["final"]:
+        return report
+    owner, repo, number = parse_url(url)
+    state_now, updated = pr_state(owner, repo, number)
+    now = int(time.time())
+    full_every = bounded("FM_PR_COMMENT_RELAY_FULL_SECS", 600, 0, 86400)
+    if (state_now == "OPEN" and updated and updated == cursor.get("updated_at")
+            and now - cursor.get("read_at", 0) < full_every):
+        return report
+    rows = read_items(owner, repo, number)
+    report["items"] = len(rows)
+    own = own_bodies(data_dir, number)
+    submitted = {row["id"]: row.get("submitted_at") for kind, row in rows
+                 if kind == "review" and isinstance(row, dict) and isinstance(row.get("id"), int)}
+    seen = set(cursor["seen"])
+    boundary = review_time(cursor["boundary"])
+    for kind, row, item, reason in classify_all(rows, own):
+        if item is None or item in seen:
+            continue
+        if not reason:
+            occurred = row.get("created_at")
+            if kind == "review":
+                occurred = row.get("submitted_at") or occurred
+            elif kind == "inline":
+                occurred = submitted.get(row.get("pull_request_review_id")) or occurred
+            created = review_time(occurred)
+            if created is None:
+                raise ForgeError("%s: missing created_at" % item)
+            if created < boundary:
+                reason = "historical"
+            elif url in owners:
+                reason = "implementation-owner"
+        if reason:
+            report["skipped"][reason] = report["skipped"].get(reason, 0) + 1
+        elif dry:
+            report["would_send"] = report.get("would_send", 0) + 1
+            continue
+        else:
+            next_seen = seen | {item}
+            cursor["seen"] = sorted(next_seen)
+            review_wake_and_save(state, path, cursor, item, review_message(url, kind, row))
+            report["sent"] += 1
+        seen.add(item)
+    if not dry:
+        cursor["seen"] = sorted(seen)
+        cursor["updated_at"] = updated
+        cursor["read_at"] = now
+        cursor["final"] = state_now if state_now != "OPEN" else None
+        save_cursor(path, cursor)
+    return report
+
+
 def relay_task(state, data_dir, task, url, dry):
     """Process one task; returns a report dict with counts and an optional error."""
     owner, repo, number = parse_url(url)
@@ -441,7 +611,7 @@ def sweep(state, data_dir, dry):
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
         return 0
-    reports, live = [], set()
+    reports, live, owners = [], set(), set()
     for meta in sorted(state.glob("*.meta")):
         task = meta.name[:-5]
         if meta.is_symlink() or not meta.is_file() or not TASK_RE.match(task):
@@ -453,7 +623,22 @@ def sweep(state, data_dir, dry):
         if not parse_url(url):
             reports.append({"task": task, "url": url, "rejected": "not a canonical GitHub PR URL"})
             continue
+        owners.add(url)
         reports.append(relay_task(state, data_dir, task, url, dry))
+    subscriptions = state / "pr-review-subscriptions"
+    active_reviews = 0
+    if subscriptions.is_symlink():
+        active_reviews += 1
+        reports.append({"review": "subscriptions", "error": "subscription directory is a symlink"})
+    elif subscriptions.is_dir():
+        for path in sorted(subscriptions.glob("*.json")):
+            try:
+                reports.append(relay_review(state, data_dir, path, owners, dry))
+                if load_review(path)["final"] is None:
+                    active_reviews += 1
+            except (ValueError, ForgeError, OSError, subprocess.TimeoutExpired) as exc:
+                active_reviews += 1
+                reports.append({"review": path.stem, "error": str(exc)})
     if not dry:
         for cursor in state.glob("*.pr-comment-relay"):
             task = cursor.name[:-len(".pr-comment-relay")]
@@ -462,7 +647,13 @@ def sweep(state, data_dir, dry):
                     cursor.unlink()
                 except OSError:
                     pass
-    failing = sorted("%s (%s)" % (r["task"], r["error"]) for r in reports if r.get("error"))
+    failing = sorted("%s (%s)" % (r.get("task") or r.get("review"), r["error"])
+                     for r in reports if r.get("error"))
+    if not dry and active_reviews == 0 and not failing:
+        try:
+            review_check(state, False)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            failing.append("review supervision (%s)" % exc)
     if dry:
         totals = {"tasks": len(reports), "rejected": sum(1 for r in reports if r.get("rejected")),
                   "items": sum(r.get("items", 0) for r in reports),
@@ -500,6 +691,49 @@ def register(state, task, url):
     else:
         cursor = new_cursor(task, url)
     save_cursor(path, cursor)
+    return 0
+
+
+def subscribe(state, url):
+    if not parse_url(url):
+        print("fm-pr-comment-relay: not a canonical GitHub PR URL", file=sys.stderr)
+        return 2
+    root = state / "pr-review-subscriptions"
+    if root.is_symlink():
+        print("fm-pr-comment-relay: subscription directory is a symlink", file=sys.stderr)
+        return 1
+    root.mkdir(exist_ok=True)
+    path = review_path(state, url)
+    with open(state / ".pr-comment-relay.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if os.path.lexists(path):
+            try:
+                cursor = load_review(path)
+            except ValueError as exc:
+                print("fm-pr-comment-relay: %s" % exc, file=sys.stderr)
+                return 1
+            if cursor["final"] is None:
+                try:
+                    review_check(state, True)
+                except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+                    print("fm-pr-comment-relay: %s" % exc, file=sys.stderr)
+                    return 1
+                return 0
+            if cursor["final"] == "MERGED":
+                print("fm-pr-comment-relay: merged subscription cannot reopen", file=sys.stderr)
+                return 1
+        if not os.path.lexists(path):
+            cursor = {"schema": REVIEW_SCHEMA, "url": url, "seen": [], "final": None}
+        cursor["final"] = None
+        cursor["boundary"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        cursor.pop("updated_at", None)
+        cursor.pop("read_at", None)
+        save_cursor(path, cursor)
+        try:
+            review_check(state, True)
+        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
+            print("fm-pr-comment-relay: %s" % exc, file=sys.stderr)
+            return 1
     return 0
 
 
@@ -546,6 +780,8 @@ def main(argv):
         return sweep(state, data_dir, len(argv) == 2)
     if len(argv) == 3 and argv[0] == "register":
         return register(state, argv[1], argv[2])
+    if len(argv) == 2 and argv[0] == "subscribe-review":
+        return subscribe(state, argv[1])
     if len(argv) == 2 and argv[0] == "inspect":
         return inspect(data_dir, argv[1])
     print(__doc__.split("\n\n")[1], file=sys.stderr)

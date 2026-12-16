@@ -59,7 +59,8 @@ python3 "$bridge" collect "$home" sample "$worker" > /dev/null
 (cd "$worker" && python3 .firstmate/sample/fm-lane-workspace-bridge.py request base-check "$landing" > "$tmp/base-check.out" 2>&1) &
 request_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  [ "$(find "$box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 2 ] && break
+  # Earlier rejected requests remain in this fixture; wait for the new request.
+  [ "$(find "$box/requests" -maxdepth 1 -name '[a-f0-9]*.json' | wc -l)" -ge 1 ] && break
   sleep 1
 done
 python3 "$bridge" collect "$home" sample "$worker" > /dev/null
@@ -68,7 +69,7 @@ grep -q 'current:' "$tmp/base-check.out" || fail "workspace helper did not retur
 (cd "$worker" && python3 .firstmate/sample/fm-lane-workspace-bridge.py request uid-collisions check "$target" > "$tmp/uid.out" 2>&1) &
 request_pid=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  [ "$(find "$box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 2 ] && break
+  [ "$(find "$box/requests" -maxdepth 1 -name '[a-f0-9]*.json' | wc -l)" -ge 2 ] && break
   sleep 1
 done
 python3 "$bridge" collect "$home" sample "$worker" > /dev/null
@@ -180,8 +181,10 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worker" > "$tmp/late-serve.out" &
 serve_pid=$!
-wait "$submit_pid" || fail "late submit reported failure"
-grep -q '^pending: lane request ' "$tmp/late-submit.out" || fail "late submit lacked pending lookup"
+if wait "$submit_pid"; then
+  fail "late submit claimed admission before its response"
+fi
+grep -q '^error: timed out waiting for lane test-service submit .*outcome unknown' "$tmp/late-submit.out" || fail "late submit lacked an explicit unknown-outcome timeout"
 late_id=$(basename "$(find "$late_box/requests" -maxdepth 1 -name '*.json' | head -1)" .json)
 wait "$serve_pid" || fail "late submit controller failed"
 (cd "$worker" && python3 .firstmate/late/fm-lane-workspace-bridge.py lookup "$late_id") > "$tmp/late-result.out"
@@ -225,6 +228,128 @@ wait "$serve_pid" || fail "late rebase controller failed"
 grep -q "branch=lane head=$sha" "$tmp/rebase-result.out" || fail "late rebase lookup omitted final branch and head"
 unset FAKE_FARM_STATUS FM_LANE_REQUEST_WAIT
 
+# Submit shapes go through the real controller with an offline farm client.
+shape_code="$tmp/shape-code"
+mkdir -p "$shape_code"
+cp "$bridge" "$shape_code/fm-lane-workspace-bridge.py"
+cat > "$shape_code/fm-test-service.py" <<'PY'
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+if sys.argv[1:] == ["status", "--json"]:
+    print('{"requests": []}')
+elif sys.argv[1] == "submit":
+    time.sleep(float(os.environ.get("FAKE_FARM_DELAY", "0")))
+    with Path(os.environ["FAKE_FARM_LOG"]).open("a") as output:
+        output.write(json.dumps(sys.argv[2:]) + "\n")
+    print("offline-request")
+else:
+    sys.exit(2)
+PY
+shape_home="$tmp/shape-home"
+mkdir -p "$shape_home/state" "$shape_home/data"
+python3 "$shape_code/fm-lane-workspace-bridge.py" prepare "$shape_home" shape "$worker" > /dev/null
+shape_box="$worker/.firstmate/shape"
+printf 'suite receipt\n' > "$shape_box/receipts/suite.receipt"
+export FAKE_FARM_LOG="$tmp/shape-submits.jsonl"
+python3 - "$shape_code/fm-lane-workspace-bridge.py" "$shape_home" "$worker" "$shape_box" "$FAKE_FARM_LOG" <<'PY'
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+bridge, home, worker, box, log = sys.argv[1:]
+box, log = Path(box), Path(log)
+receipt = ".firstmate/shape/receipts/suite.receipt"
+cases = [
+    ("no_options", ["submit", "fixture-suite"], True, None),
+    ("harness_only", ["submit", "fixture-suite", "--harness", "trace.sh"], True, None),
+    ("phone_only", ["submit", "fixture-suite", "--device-gate", "any"], True, None),
+    ("optional_receipt", ["submit", "fixture-suite", "--harness", "trace.sh", "--receipt", receipt], True, None),
+    ("suite_receipt", ["submit", "fixture-suite", "--suite", "--receipt", receipt], True, None),
+    ("suite_missing", ["submit", "fixture-suite", "--suite"], False, "one workspace receipt"),
+    ("receipt_duplicate", ["submit", "fixture-suite", "--suite", "--receipt", receipt, "--receipt", receipt], False, "one workspace receipt"),
+    ("receipt_missing_path", ["submit", "fixture-suite", "--suite", "--receipt"], False, "receipt path is missing"),
+    ("receipt_compact", ["submit", "fixture-suite", "--suite", "--receipt=" + receipt], False, "compact receipt option is refused"),
+    ("receipt_escape", ["submit", "fixture-suite", "--suite", "--receipt", "/etc/passwd"], False, "outside its workspace exchange"),
+    ("task_override", ["submit", "fixture-suite", "--harness", "trace.sh", "--task", "other"], False, "request override"),
+    ("project_override", ["submit", "fixture-suite", "--harness", "trace.sh", "--project=other"], False, "request override"),
+]
+accepted = 0
+refused = 0
+for name, args, valid, reason in cases:
+    (box / "requests" / f"{name}.json").write_text(json.dumps({"op": "test-service", "args": args}))
+    subprocess.run([sys.executable, bridge, "serve", home, "shape", worker], check=True, capture_output=True, text=True)
+    response = json.loads((box / "responses" / f"{name}.json").read_text())
+    if valid:
+        assert response == {"code": 0, "output": "offline-request\n"}, (name, response)
+        accepted += 1
+    else:
+        assert response["code"] == 1 and reason in response["output"], (name, response)
+        refused += 1
+forwards = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+assert len(forwards) == accepted == 5, forwards
+assert refused == 7, refused
+assert all("--receipt" not in forwarded for forwarded in forwards[:3]), forwards
+assert all(forwarded[-2:] == ["--receipt", str(box / "receipts/suite.receipt")] for forwarded in forwards[3:]), forwards
+assert accepted + refused == len(cases) == 12
+print(f"offline submit shapes: source={len(cases)}, observed={accepted + refused}, accepted={accepted}, refused={refused}; suite_missing rejected")
+PY
+python3 - "$shape_code/fm-lane-workspace-bridge.py" "$shape_home" "$worker" "$shape_box" "$FAKE_FARM_LOG" <<'PY'
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+bridge, home, worker, box, log = sys.argv[1:]
+box, log = Path(box), Path(log)
+endpoint = box / "fm-lane-workspace-bridge.py"
+
+def request(args, wait, delay=None, answer=True):
+    env = dict(os.environ, FM_LANE_REQUEST_WAIT=str(wait))
+    if delay is not None:
+        env["FAKE_FARM_DELAY"] = str(delay)
+    prior = {path.name for path in (box / "requests").glob("*.json")}
+    process = subprocess.Popen([sys.executable, str(endpoint), "request", "test-service", *args],
+                               cwd=worker, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    deadline = time.monotonic() + 3
+    new = []
+    while time.monotonic() < deadline:
+        new = [path for path in (box / "requests").glob("*.json") if path.name not in prior]
+        if new:
+            break
+        time.sleep(0.02)
+    assert len(new) == 1, new
+    if answer:
+        subprocess.run([sys.executable, bridge, "serve", home, "shape", worker],
+                       env=env, check=True, capture_output=True, text=True)
+    stdout, stderr = process.communicate(timeout=6)
+    return process.returncode, stdout, stderr, new[0]
+
+code, output, error, refused_file = request(["submit", "fixture-suite", "--suite"], 3)
+assert code == 1 and output == "lane request failed: test-service request needs one workspace receipt\n", (code, output, error)
+assert not refused_file.exists(), refused_file
+code, output, error, accepted_file = request(["submit", "fixture-suite", "--harness", "trace.sh"], 4, delay=1)
+assert code == 0 and output == "offline-request\n", (code, output, error)
+assert not accepted_file.exists(), accepted_file
+before = len(log.read_text().splitlines())
+code, output, error, timed_out_file = request(["submit", "fixture-suite", "--device-gate", "any"], 0.2, answer=False)
+assert code == 1 and "timed out" in output and "outcome unknown" in output and "pending:" not in output, (code, output, error)
+assert timed_out_file.exists(), timed_out_file
+assert timed_out_file.stem in output, output
+subprocess.run([sys.executable, bridge, "serve", home, "shape", worker], check=True, capture_output=True, text=True)
+looked_up = subprocess.run([sys.executable, str(endpoint), "lookup", timed_out_file.stem],
+                           cwd=worker, check=True, capture_output=True, text=True)
+assert looked_up.stdout == "offline-request\n" and not timed_out_file.exists(), looked_up
+assert len(log.read_text().splitlines()) == before + 1, "timeout recovery duplicated farm submit"
+print("request command: source=3, observed=3; prompt refusal surfaced, delayed farm ID returned, timeout failed and lookup recovered once")
+PY
+unset FAKE_FARM_LOG
+
 mkdir -p "$tmp/testfarm/compat"
 cat > "$tmp/testfarm/compat/fm-test-service.py" <<'PY'
 #!/usr/bin/env python3
@@ -240,6 +365,8 @@ for mode in local-only direct-PR no-mistakes; do
   if grep -F "$tmp" "$file" >/dev/null || grep -F "$ROOT" "$file" >/dev/null; then
     fail "$mode lane brief named a path outside its workspace"
   fi
+  grep -F 'send its exact ticket IDs and candidate PR URLs to firstmate' "$file" >/dev/null \
+    || fail "$mode lane brief omitted the workspace-safe landed-ticket request"
   python3 - "$file" <<'PY' || fail "$mode lane brief contains an absolute filesystem path"
 import pathlib
 import re

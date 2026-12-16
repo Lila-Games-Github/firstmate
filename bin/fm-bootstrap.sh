@@ -1235,6 +1235,8 @@ crew_dispatch_validate() {
           end);
     def malformed_profile_floors($items):
       ($items | any(has("floor") and floor_bad(.floor; false)));
+    def malformed_prepaid($items):
+      ($items | any(has("prepaid_preference") and (.prepaid_preference | type) != "boolean"));
     def bad_efforts:
       configured_profiles
       | map({h: .harness, m: .model, e: .effort})
@@ -1247,6 +1249,9 @@ crew_dispatch_validate() {
     elif has("rules") and (.rules | type) != "array" then "rules must be an array"
     elif [(.rules // [])[]? | select(type != "object")] | length > 0 then "each rule must be an object"
     elif [(.rules // [])[]? | select((.when? | type) != "string" or (.when | length) == 0)] | length > 0 then "each rule needs non-empty when"
+    elif $typed and ([ (.rules // [])[]? | select((.id | type) != "string" or (.id | test("^[a-z][a-z0-9_-]*$") | not) or .id == "default") ] | length > 0) then "each rule needs a stable id matching ^[a-z][a-z0-9_-]*$ other than default"
+    elif $typed and (([.rules[]?.id] | length) != ([.rules[]?.id] | unique | length)) then "rule ids must be unique"
+    elif $typed and ([ (.rules // [])[]? | select(has("constraints") and ((.constraints | type) != "object" or ((.constraints | keys - ["allowed_reviewer_families", "different_from_author", "required_capabilities"]) | length) > 0)) ] | length > 0) then "rule constraints are malformed"
     elif [(.rules // [])[]? | select((.use? | type) != "object" and (.use? | type) != "array")] | length > 0 then "each rule needs use"
     elif [(.rules // [])[]? | select((.use? | type) == "array" and (.use | length) == 0)] | length > 0 then "each rule needs at least one use profile"
     elif [(.rules // [])[]? | profiles(.use?)[]? | select(type != "object")] | length > 0 then "each use profile must be an object"
@@ -1257,11 +1262,12 @@ crew_dispatch_validate() {
       else "use profile model and effort must be non-empty strings when present"
       end
     elif $typed and malformed_profile_floors([(.rules // [])[]? | profiles(.use?)[]?]) then "use profile floor needs scope and min_percent 0..100"
+    elif $typed and malformed_prepaid([(.rules // [])[]? | profiles(.use?)[]?]) then "use profile prepaid_preference must be boolean"
     elif $typed and ([(.rules // [])[]? | select(has("approval") and .approval != "captain")] | length > 0) then "approval must be \"captain\" when present"
     elif $typed and ([(.rules // [])[]? | select(has("floor") and floor_bad(.floor; true))] | length > 0) then "rule floor needs scope, min_percent 0..100, and provider matching ^[a-z0-9]+(-[a-z0-9]+)*\\z"
     elif [(.rules // [])[]? | select(has("select") and ((.select? | type) != "string" or (.select | length) == 0))] | length > 0 then "select must be a non-empty string"
-    elif [(.rules // [])[]? | .select? // empty | select(. != "quota-balanced")] | length > 0 then
-      "unknown select: " + ([ (.rules // [])[]? | .select? // empty | select(. != "quota-balanced") ] | unique | join(", "))
+    elif [(.rules // [])[]? | .select? // empty | select(. != "quota-balanced" and . != "ordered" and . != "ranked")] | length > 0 then
+      "unknown select: " + ([ (.rules // [])[]? | .select? // empty | select(. != "quota-balanced" and . != "ordered" and . != "ranked") ] | unique | join(", "))
     elif has("default") and ((.default | type) != "object" and (.default | type) != "array") then "default must be a profile object or non-empty profile array"
     elif has("default") and ((.default | type) == "array" and (.default | length) == 0) then "default needs at least one profile"
     elif has("default") and ([profiles(.default)[]? | select(type != "object")] | length) > 0 then "each default profile must be an object"
@@ -1272,6 +1278,7 @@ crew_dispatch_validate() {
       else "default profile model and effort must be non-empty strings when present"
       end
     elif $typed and has("default") and malformed_profile_floors([profiles(.default)[]?]) then "default profile floor needs scope and min_percent 0..100"
+    elif $typed and has("default") and malformed_prepaid([profiles(.default)[]?]) then "default profile prepaid_preference must be boolean"
     else
       (configured_profiles
         | map(.harness)

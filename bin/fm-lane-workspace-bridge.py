@@ -18,8 +18,10 @@ never waits for the check sweep. serve takes the same per-task lock without
 blocking and exits at once when a collect or serve already holds it, and it
 moves into its own session so a watcher exit cannot kill a half-run helper.
 
-A request returns a pending lookup id when its local wait expires. The watcher
-keeps the request and publishes its eventual answer for `lookup REQUEST_ID`.
+A non-submit request returns a pending lookup id when its local wait expires.
+A test-service submit instead fails with an explicit unknown outcome at that
+deadline. The watcher keeps either request and publishes its eventual answer
+for `lookup REQUEST_ID`.
 """
 import hashlib
 import fcntl
@@ -136,7 +138,11 @@ def request(box, op, args):
             print(result.get("output", ""), end="")
             return int(result.get("code", 1))
         time.sleep(1)
-    print(f"pending: lane request {ident}; run {box / 'fm-lane-workspace-bridge.py'} lookup {ident} for its final answer")
+    lookup_command = f"{box / 'fm-lane-workspace-bridge.py'} lookup {ident}"
+    if op == "test-service" and args[:1] == ["submit"]:
+        print(f"error: timed out waiting for lane test-service submit {ident}; outcome unknown; run {lookup_command} for its final answer")
+        return 1
+    print(f"pending: lane request {ident}; run {lookup_command} for its final answer")
     return 0
 
 
@@ -218,17 +224,17 @@ def command(home, task, root, op, args):
             return {"code": 0, "output": json.dumps([{"id": row.get("id"), "state": row.get("state"),
                                                        "harnesses": (row.get("options") or {}).get("harnesses", [])}
                                                       for row in rows]) + "\n"}
-        if len(args) < 3:
-            fail("test-service submit needs a workspace receipt")
         options = args[2:]
-        if "--receipt" not in options or options.count("--receipt") != 1:
-            fail("test-service request needs one workspace receipt")
-        position = options.index("--receipt")
-        if position + 1 >= len(options):
-            fail("test-service receipt path is missing")
-        options[position + 1] = inside_exchange(root, task, options[position + 1])
         if any(value in {"--task", "--project"} or value.startswith(("--task=", "--project=", "--receipt=")) for value in options):
             fail("test-service request override or compact receipt option is refused")
+        receipt_count = options.count("--receipt")
+        if receipt_count > 1 or ("--suite" in options and receipt_count != 1):
+            fail("test-service request needs one workspace receipt")
+        if receipt_count:
+            position = options.index("--receipt")
+            if position + 1 >= len(options):
+                fail("test-service receipt path is missing")
+            options[position + 1] = inside_exchange(root, task, options[position + 1])
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
         harnesses = [options[index + 1] for index, value in enumerate(options[:-1]) if value == "--harness"]
         active = matching_requests(farm_requests(code, env, root), args[1], task, sha, harnesses)

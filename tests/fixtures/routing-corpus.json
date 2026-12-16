@@ -1,0 +1,317 @@
+{
+  "schema": 1,
+  "cases": [
+    {
+      "id": "case-01",
+      "brief": "# Task\nAdd the approved icon to the scene and update the asset manifest.\n",
+      "expected_rule": "asset-integration",
+      "when_sha256": "b4741af424b4d01a5d34c1f00fcbc9eea645ef43a30ba8b59ea43c76a733985a",
+      "recorded": {
+        "choice": "asset-integration",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.89,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-02",
+      "brief": "# Task\nImplement the already specified pause control in one service.\n",
+      "expected_rule": "bounded-feature",
+      "when_sha256": "f13ef91f26db901e3ba5db1538bcf1af9fe139decfb36ceeb54eb20de9878ba0",
+      "recorded": {
+        "choice": "bounded-feature",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.89,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-03",
+      "brief": "# Task\nWrite the interaction contract for a new menu from the supplied references.\n",
+      "expected_rule": "contract-writing",
+      "when_sha256": "73a4e1ca8640cb2cc9335be78b1af1be36481bc1eef3ccd2c3eb8509db77f7a9",
+      "recorded": {
+        "choice": "contract-writing",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.89,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-04",
+      "brief": "# Task\nReproduce the intermittent save failure and report its root cause.\n",
+      "expected_rule": "bug-diagnosis",
+      "when_sha256": "2dd8baeb518e3f0a22f3dc737f398f243ea94dd3ffe22b848cf4eeb43edeff6a",
+      "recorded": {
+        "choice": "bug-diagnosis",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.89,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-05",
+      "brief": "# Task\nReconcile the product board and workbook before defining the scoring rules.\n",
+      "expected_rule": "product-design",
+      "when_sha256": "ab2fb59ebb3d672870336c056ff276fc1a6e1b0d8e322f30671cb0bbbd0bfa8f",
+      "recorded": {
+        "choice": "product-design",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.89,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-06",
+      "brief": "# Task\nRead the supplied skill as a fresh worker and report which references it directs you to.\n",
+      "expected_rule": "skill-evaluation",
+      "when_sha256": "1d5a803c5c5431babe075b533fb5281ca08fc7befdb2ff4268c26e90a985aa6a",
+      "recorded": {
+        "choice": "skill-evaluation",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.89,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-07",
+      "brief": "# Task\nReview another worker’s completed scene against the accepted close-up reference.\n",
+      "expected_rule": "independent-audit",
+      "when_sha256": "8c5b896b7444f00dce00f4cb9775148e15baec239f9b9d5bf0bfea859e7be1b7",
+      "recorded": {
+        "choice": "independent-audit",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.89,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-08",
+      "brief": "# Task\nWork with the product owner on the urgent submission blocker.\n",
+      "expected_rule": "owner-urgent",
+      "when_sha256": "17341476bd6b2457afd8da88387a722b25ffe51d6c6be445321efc8c46376276",
+      "recorded": {
+        "choice": "owner-urgent",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.89,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-09",
+      "brief": "# Task\nDesign the migration plan for a routing subsystem with unresolved architecture choices.\n",
+      "expected_rule": "general-design",
+      "when_sha256": "5ba394cc5437d3fb10fdf7cd22d31125af0ce0c85e52396df7db71718a0733e0",
+      "recorded": {
+        "choice": "general-design",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.89,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-10",
+      "brief": "# Task\nApply the specified small change to the command-line report.\n",
+      "expected_rule": "general-implementation",
+      "when_sha256": "b0b98dfb7c1894d495186cf96f1c2dfc8ad64b784ed84d96ef8061e50f34c361",
+      "recorded": {
+        "choice": "general-implementation",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.89,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-11",
+      "brief": "# Task\nRename the deprecated key across a large set of repetitive fixture files.\n",
+      "expected_rule": "mechanical-volume",
+      "when_sha256": "dc2dfcdcb919652606206c27de13263aed2bc7225ca1f6d1e6e4e1171072322f",
+      "recorded": {
+        "choice": "mechanical-volume",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.89,
+          "routine-check": 0.01,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    },
+    {
+      "id": "case-12",
+      "brief": "# Task\nRun the existing weekly checklist and report the pass/fail receipt.\n",
+      "expected_rule": "routine-check",
+      "when_sha256": "72f75e58ad8b11f8780f0d05f22d39657f2cebeeead4d3e8c1185c1642822112",
+      "recorded": {
+        "choice": "routine-check",
+        "confidence": 0.89,
+        "probabilities": {
+          "asset-integration": 0.01,
+          "bounded-feature": 0.01,
+          "contract-writing": 0.01,
+          "bug-diagnosis": 0.01,
+          "product-design": 0.01,
+          "skill-evaluation": 0.01,
+          "independent-audit": 0.01,
+          "owner-urgent": 0.01,
+          "general-design": 0.01,
+          "general-implementation": 0.01,
+          "mechanical-volume": 0.01,
+          "routine-check": 0.89,
+          "default": 0.0
+        }
+      },
+      "expected_status": "clear"
+    }
+  ]
+}

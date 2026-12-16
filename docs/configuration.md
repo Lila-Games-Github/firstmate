@@ -103,6 +103,7 @@ state/               runtime records and signals; gitignored
   <id>.pr-poll-retirement  private identity-bound crash-recovery receipt for one exact validated merged result; removed after its poll artifacts retire
   <id>.merge-authority  private canonical-PR-bound authority persisted after firstmate's forge merge request is accepted and consumed by a later merged poll; bin/fm-merge-authority-lib.sh owns its format and lifecycle
   <id>.pr-comment-relay  per-task cursor of PR comments already relayed to the worker, written at PR registration and by the detached relay sweep, removed by teardown; bin/fm-pr-comment-relay.py owns its format and lifecycle
+  pr-review-subscriptions/  URL-keyed review subscriptions independent of scout and implementation task cleanup; bin/fm-pr-comment-relay.py owns registration, cursor and retirement, and binds a no-op review-pr-subscriptions.check.sh through the existing custom-check registration while any remain active
   <id>.pr-poll-merge-notified  canonical PR identity of the last merge outcome delivered for this task; bin/fm-pr-lib.sh owns the marker format and identity mechanics, while bin/fm-merge-outcome-lib.sh owns locked publication, duplicate suppression, and replacement
   branch-outcomes.jsonl .branch-outcomes-cursor .branch-outcomes-processed .<task>.branch-outcome-index .branch-outcome-index-ready  Pi supervision-branch durable outcome store, its read cursor, main's processed marker, bounded latest per-task status-coverage caches, and their recovery marker; bin/fm-branch-outcome.sh owns the formats
   branch-session/ .branch-session .branch-mirror-cursor  the branch's per-main-session conversations, the pointer to the current one, and the dialog-mirror cursor; extension-owned (docs/pi-supervision-branch.md)
@@ -573,7 +574,7 @@ Every claude launch's inline `--settings` JSON also carries `"attribution":{"com
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
 The shell scripts do not match those rules; firstmate chooses the best matching rule with judgment and resolves its profile object or array under the operating contract in `AGENTS.md` section 4 and `quota-array-dispatch`.
 Harness profiles pass concrete `--harness`, `--model`, and `--effort` flags to `fm-spawn.sh`; Playbot profiles dispatch through `bin/fm-playbot-lanes.mjs` and never pass to `fm-spawn.sh`.
-When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command).
+When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command), and both spawn and Playbot lane dispatch require a current `routing-decision.json` for each task.
 Batch spawns satisfy the same requirement with a shared `--harness`.
 Secondmate spawns are exempt and still resolve through `config/secondmate-harness` and its optional model and effort tokens.
 This section is the single owner of the canonical schema and its per-field semantics.
@@ -583,12 +584,15 @@ This section is the single owner of the canonical schema and its per-field seman
 {
   "rules": [
     {
+      "id": "stable-rule-id",
       "when": "<natural-language condition describing a kind of task>",
+      "constraints": { "allowed_reviewer_families": ["claude"], "different_from_author": true, "required_capabilities": ["real-device"] },
       "approval": "captain",
       "floor": { "scope": "<quota-axi scope>", "min_percent": 20, "provider": "<quota-axi provider>" },
+      "select": "ordered",
       "use": [
-        { "harness": "<adapter>", "model": "<optional model>", "effort": "<low|medium|high|xhigh|max|ultra, optional>", "provider": "<optional quota-axi provider>", "floor": { "scope": "<quota-axi scope>", "min_percent": 50 } },
-        { "surface": "playbot", "model": "gpt-6.2-sol", "effort": "medium" }
+        { "surface": "playbot", "model": "gpt-6.2-sol", "effort": "medium", "prepaid_preference": true },
+        { "harness": "<adapter>", "model": "<optional model>", "effort": "<low|medium|high|xhigh|max|ultra, optional>", "provider": "<optional quota-axi provider>", "floor": { "scope": "<quota-axi scope>", "min_percent": 50 } }
       ],
       "why": "<optional rationale that helps firstmate choose>"
     }
@@ -599,11 +603,22 @@ This section is the single owner of the canonical schema and its per-field seman
 }
 ```
 
-Per rule, `when` and `use` are required; the top-level `rules` array itself may be absent or empty for a default-only configuration.
+Per rule, `when` and `use` are required; typed resolution also requires a unique stable `id` matching `^[a-z][a-z0-9_-]*$` other than `default`.
+The `id` persists when wording or rule order changes; the top-level `rules` array itself may be absent or empty for a default-only configuration.
+Existing typed-resolution homes must add ids to their local rules before using the resolver after this change.
+Optional `constraints` apply after classification: `allowed_reviewer_families` limits candidates by declared or mapped provider, `different_from_author` requires a distinct `author_family`, and `required_capabilities` requires true values for every named capability.
+Pass local evidence with `--capability-evidence FILE`, containing `{"source":"<local evidence source>","author_family":"<provider family>","capabilities":{"real-device":true}}`; absent or insufficient evidence makes constrained candidates ineligible.
 Both `use` and the optional top-level `default` accept either one profile object or a non-empty array of profile objects.
 The single-object form stays fully backward-compatible; an ordinary profile needs `harness`, while a Playbot lane profile has `surface: "playbot"`, a catalog-listed `model`, and a supported `effort`, with no `harness`.
 Bootstrap and typed resolution read `${PLAYBOT_HARNESS_HOME:-~/.playbot/harness}/playbot-model-catalog.json`, the same catalog as `bin/fm-playbot-lanes.mjs`, and report an unreadable catalog, unlisted model, or unsupported effort as an actionable configuration error.
-Playbot profiles take priority in array order when a matching Playbot project, working lane control, a selectable catalog model, and usable quota make them available; when any of those fails, including Playbot quota exhaustion, use the rule's next profile.
+For typed resolution, a rule may declare `select: "ordered"` to take its first eligible listed profile, or `select: "ranked"` to use spendPriority among eligible profiles.
+An undeclared `select` and the top-level default retain the legacy position-independent Playbot precedence and all existing fallback, approval, quota-floor, and uncertainty behavior; the resolver emits a non-blocking migration advisory for an undeclared matched rule.
+The existing `select: "quota-balanced"` value also retains legacy selection behavior.
+In an opted-in ranked rule, `prepaid_preference: true` gives a profile priority over equally eligible ordinary profiles only when quota-axi reports a measured positive USD credit balance for its declared provider; spendPriority ranks candidates within that preference group.
+Confirmed zero USD credits in that provider's quota-axi row make a prepaid profile ineligible and the resolver names that row as the exhaustion source.
+An unavailable balance or generic quota-exceeded or rate-limit response does not establish exhausted credits; unmapped Playbot quota stays unknown, never a measured balance or unlimited capacity.
+The dispatch adapter owns retries and delivery after selection; the resolver makes no retry or network probe for those responses.
+For a generic private migration, list the preferred profile first and declare `select: "ordered"`; use `select: "ranked"` with `prepaid_preference: true` and an explicit provider only where measured prepaid credits should outrank spendPriority.
 Profile `model` and `effort` fields and rule `why` are optional.
 Rule `approval` and `floor`, and profile `provider` and `floor` are optional declarations that only [typed dispatch resolution](#typed-dispatch-resolution-env-typesafe_api_key) applies in code; without that opt-in they are inert, and firstmate's own intake reads them as ordinary hints.
 The resolver supplies the fixed neutral Choice option `No listed rule applies to this task.` for work that matches no listed rule.
@@ -635,6 +650,65 @@ Missing `jq` is reported through the normal `MISSING: jq` install-consent flow.
 While the file remains present, no crewmate or scout spawn may proceed without an explicit resolved harness; malformed configuration must be reported and corrected rather than selected around.
 Secondmate homes inherit this file from the primary, so a secondmate's own crewmates apply the same dispatch profile behavior.
 
+### Weekly catalog discovery
+
+The weekly routing review runs `FM_HOME=<home> python3 bin/fm-routing-discover.py` after the weekly check has fired.
+The check only emits a review reminder; its marker is not evidence that discovery completed.
+The command reads the effective home's `config/crew-dispatch.json`, the Codex installed cache, the Playbot lane catalog, Pi's `--list-models` output, and `bin/fm-routing-prices.json`.
+Claude has no verified model inventory in this integration and is reported as `unsupported-discovery`.
+An unreadable, incomplete, or older than 14 days file catalog is `unknown`; Pi's inventory age is unavailable and is stated as such.
+Catalog presence and price changes are discovery facts, not claims about speed or suitability; speed requires observed task records in the routing review.
+
+The command prints one JSON line with `report`, `note` (null when silent), `source_count` (configured tools), and `observed_count` (models in complete inventories).
+It writes `data/routing-discovery/report.json` with per-tool source and observed counts, findings, unresolved limitation rechecks, and new rechecks.
+Each complete tool read replaces only that tool's last-good snapshot; an unknown read keeps its last-good snapshot and never implies model removal.
+The first complete read is a baseline and reports configured incompatibilities without announcing the existing model set.
+Later reads report each new model, removal, newly supported effort, and price change with evidence in the existing price table once per changed fact.
+`data/routing-discovery/note.txt` exists only for a newly actionable configured incompatibility or newly scheduled limitation recheck, as one consolidated note per run.
+An unresolved recheck remains in the report without producing another note; the reviewer resolves it by updating or removing its config record after a real test.
+
+Optional `routing_exceptions` entries in `config/crew-dispatch.json` have the exact fields `id`, `tool`, `tested_version`, `limitation`, and `recheck_condition`.
+Use `recheck_condition: "tool-version-change"`; `tested_version` is the exact installed `--version` output for Codex, Claude, or Pi, and the Playbot desktop app bundle's `app-asar-sha256:` fingerprint.
+Use `null` when the tested version was never recorded; the report lists that exception as unverifiable without treating it as a completed test.
+Each ID identifies one limitation and must be unique, so several rules depending on the same limitation need one record.
+The reviewer records the applicable rule in the limitation text and updates `tested_version` only after the limitation is re-tested.
+
+## Mechanical model adoption
+
+`bin/fm-model-adopt.py` consumes a completed result from `bin/fm-mechanical-qualify.py`; it does not discover models, initiate trials, or schedule a check.
+Automatic adoption is disabled when private `config/model-adoption.json` is absent or has `enabled` other than `true`.
+An enabled policy has this schema:
+
+```json
+{
+  "schema": 1,
+  "enabled": true,
+  "mechanical_profiles": [{"rule_id": "stable-mechanical-rule", "profile_index": 0, "scope": "mechanical-only"}],
+  "eligible": [{"provider": "approved-provider", "account": "approved-account"}],
+  "max_evaluation_usd": 1.0,
+  "min_interval_days": 7,
+  "probation_days": 14
+}
+```
+
+The captain must authorize the specific rule IDs, profile indices, scope, provider accounts, spend ceiling, and review frequency before the policy is enabled.
+The qualification runner accepts `--provider` and `--account` to record which approved account paid for the trial; results without both cannot be adopted.
+Its `--max-usd` ceiling and observed spend must both fit the policy ceiling, and every mandatory case must have completed before a recommendation can be considered.
+Run `python3 bin/fm-model-adopt.py review --home <home> --result <trial-result.json> --rule <stable-rule-id>` after reviewing the result.
+An authorized mechanical profile changes only its selected `use` entry, even when other entries share the old model.
+An unauthorized rule yields a one-line owner recommendation with the evidence digest and changes no routing configuration.
+Routine-check scouts, investigations, reviews, diagnosis, owner-directed work, and judgement-heavy work require separate authorization; their labels alone never grant mechanical scope.
+The command records the previous profile, exact adopted config SHA-256 revision, trial digest, probation deadline, and a one-time review outcome under private `data/model-adoption/state.json`.
+The adoption output is the one-time notice to relay to the captain.
+
+For a probation incident, write a local event JSON object with `revision`, `kind`, `verified`, and `model_attributable`, then run `python3 bin/fm-model-adopt.py event --home <home> --event <event.json>`.
+Kinds are `correctness`, `capability`, `evaluation-limit`, `infrastructure`, `uncertain`, and `reconciled`.
+A verified model-attributable correctness failure, verified capability mismatch, or verified evaluation-limit breach restores the previous profile and quarantines that candidate until a new qualification result supplies new evidence.
+An infrastructure incident or uncertain attribution suspends further promotion pending reconciliation and keeps the current profile.
+An explicit verified `reconciled` event clears a suspension after firstmate resolves its cause.
+An adverse full-suite qualification result also quarantines the rejected candidate until a new result provides new evidence.
+The rollback compares the current config bytes against the exact adopted revision and preserves any later manual change.
+
 ## Routing ledger (data/routing-ledger.jsonl)
 
 `bin/fm-spawn.sh` records the original dispatch rule, manual override reason, provider, harness, model, effort, dispatch time, and the chosen provider's `quota-axi --json` snapshot in the task metadata.
@@ -644,6 +718,7 @@ Pi dispatches of `openrouter/openai/` and `openrouter/anthropic/` model ids are 
 Set `config/prepaid-credit-floor-usd` to one nonnegative USD amount to override that floor for this home; the setting is inherited by secondmate homes, and a prepaid provider (OpenRouter, or any provider whose snapshot row carries credits) with an absent or unreadable balance is disclosed while dispatch proceeds.
 Subscription providers without credits, such as Claude and Codex, pass silently, as does a dispatch whose provider does not resolve.
 The `profile:` line from `bin/fm-dispatch-resolve.sh` includes `--routing-rule` and `--routing-provider`; for a hand-picked profile, pass `--routing-reason` with the reason for overriding the resolved choice.
+For typed resolution, `--routing-rule` carries the stable rule id rather than the rule wording.
 An omitted rule is recorded as `manual` with `reason-not-recorded`, so legacy callers are visible in the review instead of being attributed to a rule.
 Relaunches preserve the original routing facts and increment `routing_relaunches` while retaining the harness history used to find rerun sessions.
 Teardown appends one JSON object per task incarnation to `data/routing-ledger.jsonl` before removing task runtime records, including when usage cannot be read.
@@ -696,9 +771,15 @@ bin/fm-dispatch-resolve.sh data/<id>/brief.md --project <name>        # TOON blo
 ```
 
 Firstmate invokes the resolve path directly after writing the brief, without a preflight; the absent-key off line is handled exactly like every other non-clear outcome.
+On the opted-in path with at least one rule, a brief at `data/<task>/brief.md` produces `data/<task>/routing-decision.json`; its schema and local validation command are owned by `bin/fm-routing-decision.py`.
+The record binds home and task identity, brief and config SHA-256 digests, status, matched rule id, selection reason, requested and observed profiles, capability evidence, and time, without retaining the brief or external response.
+The observed profile remains null until a launcher integration supplies one; `bin/fm-routing-decision.py launch` is the local prelaunch verdict both entrypoints use against that record and its current local inputs.
+Clear decisions require the selected profile, while a recorded off, ambiguous, escalate, or error outcome returns to the existing intake with its reason recorded.
+A clear mismatch requires `owner` override category and a free-text reason; a rule requiring captain approval also requires a separate approval reason, and capability constraints still apply.
+Relaunches retain their original routing metadata, batch spawns validate each task separately, and existing Playbot chats validate their persisted model and effort before a new task is sent.
 When on and at least one rule exists, the tool sends the project name and the whole brief as state and asks one Choice question whose options are every rule's `when` plus the fixed neutral option for no matching rule; the model never sees quota, catalogs, `why`, `use`, or approvals.
 An absent rules file, a default-only file, or `rules: []` returns the non-clear reason `no rules to match` without a model or quota request, leaving firstmate's existing routing in control; an existing but unreadable or malformed rules file, including a broken symlink, remains an actionable exit 2 configuration error.
-Everything after the answer runs in code: the confidence floor, the matched rule's `approval` and `floor`, each candidate's `provider` and `floor`, every applicable account-wide and model/product row from one `quota-axi --json` snapshot, Playbot-first eligibility, and the numeric `spendPriority` argmax for harness candidates using each candidate's limiting row.
+Everything after the answer runs in code: the confidence floor, the matched rule's `approval` and `floor`, each candidate's `provider` and `floor`, every applicable account-wide and model/product row from one `quota-axi --json` snapshot, and the matched rule's selection policy from "Crew dispatch profiles" above.
 Known applicable rows from a provider with partial quota semantics remain rankable; rows whose own status is not known remain unrankable.
 Any applicable `exhausted_now` row or known zero bound makes that candidate ineligible, and a known profile-floor shortfall does the same before unrelated quota uncertainty is considered.
 Missing or nonnumeric `spendPriority` evidence is never ranked, and every candidate is printed beside its evidence or the reason it was not rankable, including on ambiguous and approval-gated outcomes that emit no profile.
@@ -715,6 +796,11 @@ The resolver and bootstrap copy an environment-provided key into a non-exported 
 The resolver sends the key to `curl` only as a header read from a file descriptor, never on argv, and nothing prints, logs, or writes it.
 The resolver fixes the endpoint at `https://api.typesafe.ai`, model at `jev-latest`, confidence floor at 0.6, and request timeout at 5 seconds; `TYPESAFE_API_KEY` is its only resolver-specific environment setting.
 The live rule-match evidence is recorded in [`verification/dispatch-resolve.md`](verification/dispatch-resolve.md).
+The sanitized labelled corpus in `tests/fixtures/routing-corpus-labelled.json` binds twelve representative briefs to stable rule IDs, the SHA-256 of each private rule's `when` wording, and Choice answers recorded from an explicitly started live evaluation.
+`bin/fm-routing-corpus.py` checks it against a supplied config and replays those answers through the resolver with controlled transports in an isolated temporary home; `tests/fixtures/routing-corpus.json` and its matching public rule file let ordinary CI exercise that behavior without the private config.
+A changed `when` invalidates its labels until a human reviews them and explicitly runs `bin/fm-routing-corpus.py --config <rules-file> --corpus <corpus-file> --live --record-live <new-corpus-file>` with `TYPESAFE_API_KEY` in the environment; the tool prints the historical token estimate before requests, then reports observed accuracy and ambiguity and saves the actual Choice answers to a new file.
+A model ID change alone does not require live reclassification, and ordinary CI runs only the offline path.
+The private twelve-rule config acquired stable IDs through 12A before this corpus was recorded; CI cannot evaluate that gitignored config, so a rule wording change needs the explicit corpus check and live review above.
 
 ## Jev decision observers (config/jev.json)
 
@@ -1585,3 +1671,50 @@ Only after those retries exhaust does it remove the lock, and only when it is pr
 A live lock, a missing `lsof`, any failed check, or any other fetch failure keeps today's behavior.
 Every wait, retry, and removal is printed to stderr, and a successful recovery also prints one `recovered:` summary line to stdout so a session-start refresh - which discards fleet-sync stderr and relays only stdout - still surfaces it.
 The shared staleness proof lives in `bin/fm-lock-lib.sh`, which both `fm-teardown.sh` and `fm-fleet-sync.sh` use.
+
+## PR review publication and monitoring
+
+`bin/fm-review-post.py` is an opt-in command for posting a completed review and its Playbot notice, and for monitoring open PR heads.
+Its private `config/review-post.json` has this schema; all fields are required, and the repository must use canonical `owner/name` form.
+
+```json
+{
+  "repository": "owner/name",
+  "base": "development",
+  "project": "Playbot project id",
+  "channel": "Playbot channel id",
+  "authors": {
+    "github-login": { "type": "agent", "id": "Playbot participant id", "label": "Display name" }
+  }
+}
+```
+
+The configuration is gitignored and belongs to the operating home selected by `FM_HOME`.
+There is no default recipient; an unmapped author blocks posting.
+The script header and `--help` own exact command syntax.
+Use `track` once per PR head and review task, with its required verdict; batched tasks use one call per head.
+The review task writes `data/<task>/pr-<number>-review.json` beside its post artifact before completion.
+The required fields are canonical `repository`, numeric `pr`, full SHA `reviewedHead`, full SHA `reviewedBase` for the reviewed base tip, full SHA `mergeBase` for the reviewed diff, `verdict`, `findings`, and `evidenceRequirements`.
+Each outstanding finding is an object with a stable `id`, nonempty `summary`, and an `evidenceRequirements` array of nonempty strings; the top-level evidence requirements array covers the review as a whole.
+A CLEAN review may use empty findings and evidence arrays.
+Additional fields are accepted and retained with the complete review record in the ledger; publication receipts remain separate so later reviews can identify the exact prior basis.
+A tracked head becomes finished-not-posted only after the task status has a final `done:` event and its per-PR post artifact, optional inline comments, and structured review record validate.
+A legacy row lacking any required identity or findings field never qualifies a head for equivalence to a completed review.
+`bin/fm-review-plan.py` makes the pre-review decision against this same ledger before a reviewer starts, using a local repository with the exact PR head and base objects and a conflict-provenance input.
+Its JSON decision names the previous reviewed head, current head and base, scope, reason, changed paths, consumers, and outstanding findings; `--brief` writes that decision for the reviewer.
+A refresh and a mechanically proven equivalent change inherit the prior verdict with an explicit `inheritedFrom` label; evidence receipts record arrival without accepting an outstanding requirement.
+Unknown conflict provenance, a reproduced conflict, uncertain history, or an uncertain impact requires reviewer judgement.
+A failed or held task is not publishable, and a new PR head is a new record.
+Posting is a separate explicit firstmate decision and requires the same completion evidence.
+The private ledger in `data/review-post/ledger.json` holds independent GitHub review and Playbot notice receipts keyed by repository, PR number, and full reviewed head.
+An uncertain notice stays pending; rerunning `post` reads the channel before sending again.
+
+For adoption, reconcile the legacy ledger with `arm --legacy-ledger <path> --legacy-check <id>`.
+The arm command imports historical heads, checks the current open PR list, registers a trusted `state/review-post.check.sh`, then unregisters the named old check.
+It requires the legacy ledger when replacing an old check, so unseen current heads still wake as unreviewed.
+Each imported head needs an explicit `track` call with its verdict before it can become finished-not-posted or be posted, so an ambiguous old ledger row cannot replay a historical review.
+Historical baseline heads are not replayed as new work; a changed head is eligible at the next check.
+Keep a captain review hold in `state/pr-review-hold.txt` as a PR number on its own line, or preserve an imported held legacy row.
+Posting refuses both holds; `release` removes an imported head hold after firstmate decides to release it.
+The existing watcher invokes the registered check at its ordinary slow-check cadence.
+Run `disarm` to remove the registered check and its trust binding.

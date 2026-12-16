@@ -2,6 +2,13 @@
 """Own the opt-in per-fix stage journal (Addendum 3 step 4b).
 
 Usage: fm-fix-stage.py start ID --repo OWNER/REPO [--stale-after SECONDS]
+       fm-fix-stage.py start ID --repo OWNER/REPO --requirements-file PATH [--early-pr]
+       fm-fix-stage.py evidence ID --requirement KEY --artifact PATH --revision SHA [--receipt PATH]
+       fm-fix-stage.py approve-evidence ID --decision-file PATH
+       fm-fix-stage.py focused-checks ID --receipt PATH
+       fm-fix-stage.py ready ID --head SHA --judgement-file PATH
+       fm-fix-stage.py guard-ready ID [HEAD]
+       fm-fix-stage.py ready-state ID
        fm-fix-stage.py capture ID PATH -- PRODUCER [ARGS...]
        fm-fix-stage.py approve ID --decision-file PATH
        fm-fix-stage.py pr ID --base BASE --title TITLE --body-file PATH
@@ -34,6 +41,24 @@ PR/merge. Capture producers and forge calls run under the per-fix file lock;
 an interrupted PR creation is recovered by the next pr invocation's live list.
 Atomic replace plus fsync publishes complete records; a persistent advisory
 lock (.ID.stage.lock) needs no stale-owner cleanup after process death.
+
+An optional requirements file at enrollment is JSON with ticket, source, and
+requirements entries (id, kind, role). Kinds: artifact, physical-device, test;
+roles: before or after for captures, after for tests. These entries are immutable
+for the fix, including across rebuilds. A pre-merge legacy journal may attach
+requirements once without gaining early PR authority. An early-pr enrollment may register a
+review PR at the current clean head before capture approval. PR registration
+requires a focused-check receipt naming that head and does not assert acceptance
+readiness. `evidence` hashes each nonempty artifact
+and binds it to its declared role/revision. A physical-device receipt is a JSON
+object with device_id, run_id, artifact_sha256, revision, role, signature;
+the signature is base64 Ed25519 over canonical JSON of the other five fields,
+verified against FM_HOME/config/fix-device-receipt.pub. A test receipt names
+head, artifact_sha256, test, and result=pass. `ready` rechecks artifacts,
+receipts, reported head, explicit capture approval, and visual/behavioral pass judgements with
+nonempty rationales; it records a digest-bound acceptance decision. Missing or
+stale evidence refuses by requirement id. `ready-state` is metadata-only for
+parent publication; rows/stale/validate never hash artifacts or read a worktree.
 
 Rows read ONLY journals, including enrolled fixes missing from composed board
 rows. Stale prints ID<TAB>TOKEN<TAB>message for overdue nonterminal stages
@@ -152,7 +177,7 @@ def validate(record, task):
     for event in events:
         require(isinstance(event, dict) and event.get("stage") in STAGES and type(event.get("at")) is int and event["at"] > 0 and isinstance(event.get("evidence"), dict), "invalid event")
         stage = event["stage"]
-        require((stage == "building" and previous != "merged") or (previous is not None and STAGES.index(stage) == STAGES.index(previous) + 1), "out-of-order event")
+        require((stage == "building" and previous != "merged") or (previous is not None and STAGES.index(stage) == STAGES.index(previous) + 1) or (stage == "pr_open" and previous in ("building", "captures_ready") and record.get("early_pr") is True), "out-of-order event")
         if stage == "building":
             evidence = {}
         else:
@@ -170,9 +195,42 @@ def validate(record, task):
         elif stage in ("pr_open", "merged"):
             require(valid_url(record, proof.get("url", "")), "PR belongs to another repository")
             if stage == "pr_open":
-                require(proof["head"] == evidence["approved"]["head"], "PR/approval head mismatch")
+                if "approved" in evidence:
+                    require(proof["head"] == evidence["approved"]["head"], "PR/approval head mismatch")
+                else:
+                    require(record.get("early_pr") is True, "PR lacks approval")
             else:
                 require(proof["url"] == evidence["pr_open"]["url"], "merge/PR mismatch")
+    requirements = record.get("requirements")
+    if requirements is not None:
+        require(isinstance(requirements, dict) and isinstance(requirements.get("ticket"), str) and bool(requirements["ticket"]) and isinstance(requirements.get("source"), str) and bool(requirements["source"]), "invalid acceptance source")
+        entries = requirements.get("requirements")
+        require(isinstance(entries, list) and bool(entries), "missing acceptance requirements")
+        keys = set()
+        for entry in entries:
+            require(isinstance(entry, dict) and set(entry) == {"id", "kind", "role"}, "invalid acceptance requirement")
+            key = entry["id"]
+            require(isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}", key) and key not in keys, "invalid or duplicate requirement id")
+            keys.add(key)
+            require(entry["kind"] in ("artifact", "physical-device", "test") and entry["role"] in ("before", "after") and (entry["kind"] != "test" or entry["role"] == "after"), f"invalid requirement {key}")
+        require(isinstance(record.get("acceptance_evidence"), dict) and set(record["acceptance_evidence"]) <= keys, "invalid acceptance evidence")
+        for key, item in record["acceptance_evidence"].items():
+            require(isinstance(item, dict) and isinstance(item.get("path"), str) and Path(item["path"]).is_absolute() and bool(re.fullmatch(r"[a-f0-9]{64}", item.get("digest", ""))) and bool(re.fullmatch(r"[a-f0-9]{40}", item.get("revision", ""))), f"invalid evidence {key}")
+        require(record.get("early_pr") in (True, False) and (record.get("acceptance") is None or isinstance(record.get("acceptance"), dict)), "invalid acceptance decision")
+        approval = record.get("capture_approval")
+        if approval is not None:
+            require(isinstance(approval, dict) and bool(re.fullmatch(r"[a-f0-9]{40}", approval.get("head", ""))) and isinstance(approval.get("decision"), str) and bool(approval["decision"]) and isinstance(approval.get("evidence_digests"), dict), "invalid capture approval")
+        focused = record.get("focused_checks")
+        if focused is not None:
+            require(isinstance(focused, dict) and bool(re.fullmatch(r"[a-f0-9]{40}", focused.get("head", ""))) and focused.get("result") == "pass" and isinstance(focused.get("test"), str) and bool(focused["test"]), "invalid focused checks receipt")
+        decision = record.get("acceptance")
+        if decision is not None:
+            require(bool(re.fullmatch(r"[a-f0-9]{40}", decision.get("head", ""))) and isinstance(decision.get("evidence_digests"), dict) and set(decision["evidence_digests"]) == keys, "invalid acceptance decision")
+            judgement = decision.get("judgement")
+            require(isinstance(judgement, dict), "invalid acceptance judgement")
+            for kind in ("visual", "behavioral"):
+                verdict = judgement.get(kind)
+                require(isinstance(verdict, dict) and verdict.get("verdict") == "pass" and isinstance(verdict.get("reason"), str) and bool(verdict["reason"].strip()), f"invalid {kind} judgement")
     return record
 
 
@@ -211,7 +269,7 @@ def transition(record, stage, proof):
     if stage in record["evidence"]:
         require(record["evidence"][stage] == proof, "retry evidence differs; rebuild before replacing it")
         return
-    require(STAGES.index(stage) == STAGES.index(record["stage"]) + 1, f"cannot enter {stage} from {record['stage']}")
+    require(STAGES.index(stage) == STAGES.index(record["stage"]) + 1 or (stage == "pr_open" and record["stage"] in ("building", "captures_ready") and record.get("early_pr") is True), f"cannot enter {stage} from {record['stage']}")
     record["stage"] = stage
     record["entered_at"] = int(time.time())
     record["evidence"][stage] = proof
@@ -247,18 +305,86 @@ def matching_prs(record, base):
 
 
 def digest(path):
-    return hashlib.sha256(safe_file(path).read_bytes()).hexdigest()
+    result = hashlib.sha256()
+    with safe_file(path).open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            result.update(chunk)
+    return result.hexdigest()
+
+
+def requirement(record, key):
+    for entry in record["requirements"]["requirements"]:
+        if entry["id"] == key:
+            return entry
+    raise Refused(f"unknown requirement {key}")
+
+
+def receipt_payload(receipt):
+    fields = ("device_id", "run_id", "artifact_sha256", "revision", "role")
+    require(all(isinstance(receipt.get(k), str) and receipt[k] for k in fields), "device receipt missing provenance")
+    return json.dumps({k: receipt[k] for k in fields}, sort_keys=True, separators=(",", ":")).encode()
+
+
+def verify_device_receipt(receipt, item, role):
+    require(isinstance(receipt, dict) and set(receipt) == {"device_id", "run_id", "artifact_sha256", "revision", "role", "signature"}, "device receipt missing provenance")
+    require(receipt["artifact_sha256"] == item["digest"] and receipt["revision"] == item["revision"] and receipt["role"] == role, "device receipt artifact/revision/role mismatch")
+    key = Path(os.environ.get("FM_HOME", str(ROOT))) / "config" / "fix-device-receipt.pub"
+    require(key.is_file() and not key.is_symlink(), "trusted device receipt key unavailable")
+    with tempfile.TemporaryDirectory() as directory:
+        payload = Path(directory) / "payload"
+        signature = Path(directory) / "signature"
+        payload.write_bytes(receipt_payload(receipt))
+        signature.write_bytes(base64.b64decode(receipt["signature"], validate=True))
+        result = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-inkey", str(key), "-rawin", "-in", str(payload), "-sigfile", str(signature)], capture_output=True)
+        require(result.returncode == 0, "device receipt signature not trusted")
+
+
+def verify_item(record, entry, item, current):
+    key = entry["id"]
+    path = Path(item["path"])
+    require(path.is_relative_to(Path(record["worktree"])) and path.exists(), f"requirement {key}: artifact missing")
+    require(digest(path) == item["digest"], f"requirement {key}: artifact digest changed")
+    require(subprocess.run(["git", "-C", record["worktree"], "cat-file", "-e", item["revision"] + "^{commit}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0, f"requirement {key}: revision is not a commit")
+    if entry["role"] == "after" or entry["kind"] == "test":
+        require(item["revision"] == current, f"requirement {key}: artifact revision differs from reported head")
+    receipt = item.get("receipt")
+    if entry["kind"] == "physical-device":
+        require(receipt is not None, f"requirement {key}: authoritative device receipt missing")
+        verify_device_receipt(receipt, item, entry["role"])
+    if entry["kind"] == "test":
+        require(isinstance(receipt, dict) and receipt.get("head") == current and receipt.get("artifact_sha256") == item["digest"] and receipt.get("result") == "pass" and bool(receipt.get("test")), f"requirement {key}: test receipt does not name reported head")
+
+
+def accepted_metadata(record):
+    if "requirements" not in record:
+        return "legacy"
+    decision = record.get("acceptance")
+    if not isinstance(decision, dict):
+        return "pending"
+    if decision.get("evidence_digests") != {k: v["digest"] for k, v in record["acceptance_evidence"].items()}:
+        return "pending"
+    approval = record.get("capture_approval")
+    if not isinstance(approval, dict) or approval.get("head") != decision.get("head") or approval.get("evidence_digests") != decision["evidence_digests"]:
+        return "pending"
+    pr = record["evidence"].get("pr_open")
+    if pr and pr["head"] != decision.get("head"):
+        return "pending"
+    return "ready"
 
 
 def approved(record, url=None, expected_head=None):
-    require(record["stage"] in ("approved", "pr_open", "merged"), f"fix {record['id']} requires approval before PR")
+    require(record["stage"] in ("approved", "pr_open", "merged") or record.get("early_pr") is True, f"fix {record['id']} requires approval before PR")
     current = head(record)
-    proof = record["evidence"]["approved"]
-    require(proof["head"] == current, "approved head changed; rebuild and recapture")
-    capture = record["evidence"]["captures_ready"]
-    require(digest(Path(capture["path"])) == capture["digest"], "approved capture changed; rebuild and recapture")
+    if "approved" in record["evidence"]:
+        proof = record["evidence"]["approved"]
+        require(proof["head"] == current, "approved head changed; rebuild and recapture")
+        capture = record["evidence"]["captures_ready"]
+        require(digest(Path(capture["path"])) == capture["digest"], "approved capture changed; rebuild and recapture")
+    else:
+        require(record.get("early_pr") is True, f"fix {record['id']} requires approval before PR")
+        require(isinstance(record.get("focused_checks"), dict) and record["focused_checks"]["head"] == current, "focused checks missing or stale before early PR")
     if expected_head:
-        require(expected_head == current, "forge head differs from approved head")
+        require(expected_head == current, "forge head differs from approved head" if "approved" in record["evidence"] else "forge head differs from enrolled head")
     if url:
         require(valid_url(record, url), "PR belongs to another repository")
         if "pr_open" in record["evidence"]:
@@ -276,11 +402,15 @@ def all_records():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["start", "capture", "approve", "pr", "rebuild", "guard-pr", "record-pr", "guard-merge", "merged", "rows", "stale", "notified", "validate"])
+    parser.add_argument("command", choices=["start", "capture", "approve", "pr", "rebuild", "guard-pr", "record-pr", "guard-merge", "merged", "rows", "stale", "notified", "validate", "evidence", "approve-evidence", "focused-checks", "ready", "ready-state", "guard-ready"])
     parser.add_argument("id", nargs="?")
     parser.add_argument("args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command
+    if command == "ready-state":
+        record = load(slug(args.id or ""), optional=True)
+        print("unenrolled" if record is None else accepted_metadata(record))
+        return
     if command in ("rows", "stale", "validate"):
         records = all_records()
         if command == "validate":
@@ -302,26 +432,121 @@ def main():
             sub = argparse.ArgumentParser()
             sub.add_argument("--repo", required=True)
             sub.add_argument("--stale-after", type=int)
+            sub.add_argument("--requirements-file")
+            sub.add_argument("--early-pr", action="store_true")
             opt = sub.parse_args(opts)
             require(re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", opt.repo), "invalid repository")
             require(opt.stale_after is None or opt.stale_after > 0, "invalid stale limit")
+            require(not opt.early_pr or opt.requirements_file, "early PR requires acceptance requirements")
+            requirements = json.loads(safe_file(Path(opt.requirements_file)).read_text()) if opt.requirements_file else None
             meta = metadata(task)
             branch = git(meta["worktree"], "branch", "--show-current")
             require(bool(branch), "enrollment requires a named branch")
             if record:
                 identity(record)
                 require(record["repo"] == opt.repo and (opt.stale_after is None or all(x == opt.stale_after for x in record["limits"].values())), "enrollment retry differs")
+                if requirements is not None and "requirements" not in record:
+                    require(record["stage"] != "merged" and not opt.early_pr, "cannot attach early PR requirements to existing journal")
+                    record.update(requirements=requirements, early_pr=False, focused_checks=None, acceptance_evidence={}, capture_approval=None, acceptance=None)
+                    save(record)
+                else:
+                    require(record.get("requirements") == requirements and record.get("early_pr", False) == opt.early_pr, "acceptance requirements retry differs")
             else:
                 now = int(time.time())
                 record = dict(schema=SCHEMA, id=task, **meta, repo=opt.repo, branch=branch, stage="building", entered_at=now, limits={s: opt.stale_after or v for s, v in LIMITS.items()}, evidence={}, events=[dict(stage="building", at=now, evidence={})], notified="")
+                if requirements is not None:
+                    record.update(requirements=requirements, early_pr=opt.early_pr, focused_checks=None, acceptance_evidence={}, capture_approval=None, acceptance=None)
                 save(record)
         else:
             require(record is not None, "fix is not enrolled")
+            if command == "focused-checks":
+                require(record.get("early_pr") is True, "fix has no early PR allowance")
+                require(len(opts) == 2 and opts[0] == "--receipt", "focused checks require --receipt")
+                receipt = json.loads(safe_file(Path(opts[1])).read_text())
+                require(isinstance(receipt, dict) and receipt.get("head") == head(record) and receipt.get("result") == "pass" and isinstance(receipt.get("test"), str) and bool(receipt["test"]), "focused checks receipt missing or stale")
+                if record["focused_checks"] != receipt:
+                    record["focused_checks"] = receipt
+                    save(record)
+            elif command == "evidence":
+                require("requirements" in record, "fix has no acceptance requirements")
+                sub = argparse.ArgumentParser()
+                sub.add_argument("--requirement", required=True)
+                sub.add_argument("--artifact", required=True)
+                sub.add_argument("--revision", required=True)
+                sub.add_argument("--receipt")
+                opt = sub.parse_args(opts)
+                entry = requirement(record, opt.requirement)
+                require(re.fullmatch(r"[a-f0-9]{40}", opt.revision), f"requirement {opt.requirement}: invalid revision")
+                path = Path(opt.artifact)
+                if not path.is_absolute():
+                    path = Path(record["worktree"]) / path
+                require(not path.is_symlink(), f"requirement {opt.requirement}: unsafe artifact")
+                path = path.resolve()
+                require(path.is_relative_to(Path(record["worktree"])) and safe_file(path).stat().st_size > 0, f"requirement {opt.requirement}: artifact missing or empty")
+                item = dict(path=str(path), digest=digest(path), revision=opt.revision)
+                if opt.receipt:
+                    item["receipt"] = json.loads(safe_file(Path(opt.receipt)).read_text())
+                verify_item(record, entry, item, head(record))
+                previous = record["acceptance_evidence"].get(opt.requirement)
+                if previous != item:
+                    record["acceptance_evidence"][opt.requirement] = item
+                    record["capture_approval"] = None
+                    record["acceptance"] = None
+                    save(record)
+            elif command == "approve-evidence":
+                require("requirements" in record, "fix has no acceptance requirements")
+                require(len(opts) == 2 and opts[0] == "--decision-file", "approval requires --decision-file")
+                current = head(record)
+                for entry in record["requirements"]["requirements"]:
+                    key = entry["id"]
+                    require(key in record["acceptance_evidence"], f"requirement {key}: evidence missing before approval")
+                    verify_item(record, entry, record["acceptance_evidence"][key], current)
+                decision = safe_file(Path(opts[1])).read_text().strip()
+                require(bool(decision), "empty capture approval decision")
+                approval = dict(head=current, decision=decision, evidence_digests={k: v["digest"] for k, v in record["acceptance_evidence"].items()})
+                if record["capture_approval"] != approval:
+                    record["capture_approval"] = approval
+                    record["acceptance"] = None
+                    save(record)
+            elif command == "ready":
+                require("requirements" in record, "fix has no acceptance requirements")
+                sub = argparse.ArgumentParser()
+                sub.add_argument("--head", required=True)
+                sub.add_argument("--judgement-file", required=True)
+                opt = sub.parse_args(opts)
+                current = head(record)
+                require(current == opt.head, "reported head differs from worktree head")
+                for entry in record["requirements"]["requirements"]:
+                    key = entry["id"]
+                    require(key in record["acceptance_evidence"], f"requirement {key}: evidence missing")
+                    verify_item(record, entry, record["acceptance_evidence"][key], current)
+                approval = record.get("capture_approval")
+                require(isinstance(approval, dict) and approval["head"] == current and approval["evidence_digests"] == {k: v["digest"] for k, v in record["acceptance_evidence"].items()}, "capture approval missing or stale")
+                judgement = json.loads(safe_file(Path(opt.judgement_file)).read_text())
+                for kind in ("visual", "behavioral"):
+                    require(isinstance(judgement.get(kind), dict) and judgement[kind].get("verdict") == "pass" and isinstance(judgement[kind].get("reason"), str) and bool(judgement[kind]["reason"].strip()), f"{kind} judgement unresolved")
+                decision = dict(head=current, judgement=judgement, evidence_digests={k: v["digest"] for k, v in record["acceptance_evidence"].items()})
+                if record["acceptance"] != decision:
+                    record["acceptance"] = decision
+                    save(record)
+            elif command == "guard-ready":
+                require("requirements" in record, "fix has no acceptance requirements")
+                require(len(opts) <= 1, "guard-ready accepts [HEAD]")
+                require(accepted_metadata(record) == "ready", "acceptance evidence pending")
+                current = head(record)
+                require(record["acceptance"]["head"] == current and (not opts or opts[0] == current), "acceptance judgement head changed")
+                require(isinstance(record.get("capture_approval"), dict) and record["capture_approval"]["head"] == current, "capture approval head changed")
+                for entry in record["requirements"]["requirements"]:
+                    verify_item(record, entry, record["acceptance_evidence"][entry["id"]], current)
             if command == "rebuild":
                 identity(record)
                 require(record["stage"] != "merged", "merged fix cannot rebuild")
                 if record["stage"] != "building":
                     record.update(stage="building", entered_at=int(time.time()), evidence={}, notified="")
+                    if "requirements" in record:
+                        record["acceptance"] = None
+                        record["capture_approval"] = None
+                        record["focused_checks"] = None
                     record["events"].append(dict(stage="building", at=record["entered_at"], evidence={}))
                     save(record)
             elif command == "capture":
@@ -382,6 +607,10 @@ def main():
                     transition(record, "pr_open", dict(url=opts[0], head=current))
                 elif command == "guard-merge":
                     require(record["stage"] == "pr_open", "merge requires PR-open stage")
+                    if "requirements" in record:
+                        require(accepted_metadata(record) == "ready" and record["acceptance"]["head"] == current, "acceptance evidence pending or stale")
+                        for entry in record["requirements"]["requirements"]:
+                            verify_item(record, entry, record["acceptance_evidence"][entry["id"]], current)
             elif command == "merged":
                 require(len(opts) == 1 and record["stage"] in ("pr_open", "merged"), "merged receipt requires PR-open stage")
                 require(record["evidence"]["pr_open"]["url"] == opts[0], "merged receipt is for another PR")

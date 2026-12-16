@@ -208,6 +208,9 @@ For one-off or infrequent operational work, start with the simplest direct end-t
 Do not build wrappers, control planes, policy layers, custom verifiers, or automation unless the direct path exposes a concrete blocker or repeated need that justifies the added machinery.
 
 Before commissioning an investigation, consult existing reports and established evidence.
+On a `routing-review-weekly` wake, run the catalog discovery step in `docs/configuration.md` before commissioning the weekly review.
+On a completed mechanical qualification result or probation incident, load `model-adoption` before changing a routing profile.
+Before resuming or repeating validation for ticketed work, load `stuck-crewmate-recovery` and apply its already-landed ticket check.
 Before building a proposed fix that spends a shared limit or costs more than a day, load `proposal-evaluation` and use its evaluation procedure.
 Classify the deliverable:
 
@@ -215,6 +218,7 @@ Classify the deliverable:
 - **Scout** produces knowledge in `data/<id>/report.md`, never a PR, and is appropriate for investigation, diagnosis, planning, reproduction, or audit work when the captain explicitly requests a separate knowledge or design deliverable or unresolved uncertainty could materially change whether or what to build.
 
 If established evidence already answers an informational question, relay it without a design-only scout; when implementation intent is unclear, answer and ask one concise implementation question when useful rather than dispatching speculative design work.
+Before starting a review of a PR this home does not own, register its canonical URL with `bin/fm-pr-comment-relay.py subscribe-review`; that script owns the subscription contract.
 Never both present a likely-enough solution and launch a parallel design exercise that is not expected to change it.
 A diagnostic request, report, recommendation, or implementation-ready finding is evidence, not authorization to change code.
 Load `diagnostic-reasoning` before scoping a reported bug and before acting on a diagnostic report.
@@ -355,7 +359,7 @@ A `phase:` line is a worker's self-reported phase for the crew board, never a wa
 
 Handle actionable wakes as follows:
 
-1. For `signal:`, read the listed event lines first, then reconcile current state only where action depends on it.
+1. For `signal:`, read the listed event lines first, then reconcile current state only where action depends on it; load `captain-hold-lifecycle` for a `needs-decision` event and classify that decision in the same turn.
 2. For `stale:`, inspect the recorded endpoint and load `stuck-crewmate-recovery` for a stopped, looping, confused, or unresponsive worker; a deep-inspection reason also requires current-state and validation-log inspection.
 3. For `check:`, act on the named poll result, including merges, contribution signals, Relay events, process-to-event source results, and captain inbox notes; a handled inbox note is also acknowledged with `bin/fm-inbox.sh drain --ack <id>`, or it stays counted as still waiting for firstmate.
 4. For `heartbeat:`, review the whole fleet from the structured fleet view, reconcile suspicious tasks and PR state, update the backlog, and never report an unchanged fleet as progress.

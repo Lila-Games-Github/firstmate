@@ -214,6 +214,12 @@ test_ship_modes_generate_clean_briefs() {
     assert_grep "{FIRSTMATE_SPEC}" "$brief" "$id: brief missing the {FIRSTMATE_SPEC} placeholder"
     assert_grep "## Captain's intent" "$brief" "$id: brief missing Captain's intent subsection"
     assert_grep "## Firstmate spec" "$brief" "$id: brief missing Firstmate spec subsection"
+    assert_grep 'fm-ticket-pr-check.sh <owner/repo> <landing-branch> <ticket-ids>' "$brief" \
+      "$id: brief omitted the ticketed resume check"
+    assert_grep 'partial coverage of a multi-card task' "$brief" \
+      "$id: brief could claim delivery from an incomplete ticket batch"
+    assert_grep 'Main ownership' "$brief" \
+      "$id: brief omitted Main ownership reconciliation"
     assert_grep 'never a bare number such as "PR 108"' "$brief" "$id: brief missing the full-PR-URL rule"
     assert_grep "mid-task \`working:\` line (including setup complete) is nonterminal" "$brief" \
       "$id: brief missing nonterminal working:/setup-complete gate protection"
@@ -263,6 +269,42 @@ test_ship_modes_generate_clean_briefs() {
   assert_no_grep "# Long-suite and evidence snapshot contract" "$brief" \
     "$id: scout brief gained the ship-only long-suite contract"
   pass "fm-brief.sh: no-mistakes/direct-PR/local-only briefs generate cleanly"
+}
+
+browser_recovery_contract_valid() {
+  local brief=$1
+  grep -Fq 'after two failed browser-bridge probes, immediately try one isolated local CDP or Playwright capture of the real target.' "$brief" || return 1
+  grep -Fq 'Record the target URL or tab, viewport width and height, screenshot pixel dimensions, and browser profile and authentication state' "$brief" || return 1
+  grep -Fq 'preserve the requested viewport and image size' "$brief" || return 1
+  grep -Fq 'record the concrete error and continue independent work' "$brief" || return 1
+  grep -Fq 'escalate to firstmate only any required target, viewport, or profile state that is missing' "$brief" || return 1
+  grep -Fq 'Never park on a browser failure' "$brief" || return 1
+  grep -Fq "apply rule 3's browser recovery first for a browser-bridge failure" "$brief" || return 1
+}
+
+test_browser_recovery_in_generated_worker_briefs() {
+  local home kind id brief old
+  home="$TMP_ROOT/browser-recovery-home"
+  mkdir -p "$home/data"
+  for kind in scout no-mistakes direct-PR local-only lane; do
+    id="browser-recovery-$kind"
+    case "$kind" in
+      scout) FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" sample --scout >/dev/null || fail "$kind brief generation failed" ;;
+      lane) FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" sample --mode direct-PR --lane --landing-branch main >/dev/null || fail "$kind brief generation failed" ;;
+      *) FM_HOME="$home" "$ROOT/bin/fm-brief.sh" "$id" sample --mode "$kind" >/dev/null || fail "$kind brief generation failed" ;;
+    esac
+    brief="$home/data/$id/brief.md"
+    browser_recovery_contract_valid "$brief" || fail "$kind brief lost bounded browser recovery or contradicts its repeated-obstacle rule"
+  done
+
+  # Model an older generated brief with the recovery paragraph absent.
+  # This fixture goes through the same output validator as current briefs.
+  old="$home/old-missing-fallback.md"
+  sed '/^   Browser recovery: after two failed browser-bridge probes/,/^   Never park on a browser failure/d' "$brief" > "$old"
+  if browser_recovery_contract_valid "$old"; then
+    fail 'known-bad old brief without local browser fallback passed the generated contract check'
+  fi
+  pass 'fm-brief.sh: all worker scaffolds recover browser failures; old missing-fallback brief is rejected'
 }
 
 learning_capture_command() {
@@ -2121,6 +2163,7 @@ test_script_parses
 test_no_heredoc_in_command_substitution
 test_help_includes_entire_header
 test_ship_modes_generate_clean_briefs
+test_browser_recovery_in_generated_worker_briefs
 test_learning_capture_command_binds_origin_home
 test_ship_mode_is_required_and_closed_set
 test_ship_mode_is_explicit_not_registry
