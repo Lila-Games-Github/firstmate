@@ -22,6 +22,9 @@ A non-submit request returns a pending lookup id when its local wait expires.
 A test-service submit instead fails with an explicit unknown outcome at that
 deadline. The watcher keeps either request and publishes its eventual answer
 for `lookup REQUEST_ID`.
+
+Each direct farm acknowledgement writes one timing record under
+HOME/state/lane-submissions/<TASK>-<identity-hash>.ack.log.
 """
 import hashlib
 import fcntl
