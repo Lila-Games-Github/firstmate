@@ -44,6 +44,7 @@ case "${0##*/}" in
     ;;
   fm-public-followup.test.sh) key=public-followup; count=1 ;;
   fm-watch-triage.test.sh) key=watch-churn; count=1 ;;
+  fm-watch-stage-timing.test.sh) key=watch-stage; count=4 ;;
   fm-learning-candidate.test.sh) key=learning; count=1 ;;
   fm-rule-guard.test.sh) key=rule-reminder; count=1 ;;
   fm-session-start.test.sh)
@@ -113,6 +114,7 @@ SH
     fm-captain-hold-lifecycle.test.sh \
     fm-public-followup.test.sh \
     fm-watch-triage.test.sh \
+    fm-watch-stage-timing.test.sh \
     fm-learning-candidate.test.sh \
     fm-rule-guard.test.sh \
     fm-session-start.test.sh \
@@ -202,7 +204,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 37 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 38 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
