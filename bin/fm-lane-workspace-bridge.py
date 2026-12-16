@@ -25,6 +25,7 @@ for `lookup REQUEST_ID`.
 """
 import hashlib
 import fcntl
+from datetime import datetime, timezone
 import json
 import math
 import os
@@ -345,7 +346,8 @@ def command(home, task, root, op, args, bridge_id=None):
             if position + 1 >= len(options):
                 fail("test-service receipt path is missing")
             options[position + 1] = inside_exchange(root, task, options[position + 1])
-        deadline = time.monotonic() + SUBMIT_ACK_LIMIT
+        started = time.monotonic()
+        deadline = started + SUBMIT_ACK_LIMIT
         if not math.isfinite(SUBMIT_ACK_LIMIT) or not 0 < SUBMIT_ACK_LIMIT <= 300:
             fail("invalid test-service acknowledgement limit (must be 0 < seconds <= 300)")
         sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True,
@@ -377,7 +379,12 @@ def command(home, task, root, op, args, bridge_id=None):
             save_submission(record_path, record)
             return {"code": 1, "output": f"refused: farm client did not start: {exc}\n"}
         if farm_id:
-            record.update(state="accepted", farm_id=farm_id)
+            elapsed = round(time.monotonic() - started, 3)
+            record.update(state="accepted", farm_id=farm_id, ack_seconds=elapsed)
+            metric = {"at": datetime.now(timezone.utc).isoformat(), "project": args[1], "task": task,
+                      "sha": sha, "harnesses": harnesses, "bridge_request_id": record["bridge_id"],
+                      "farm_request_id": farm_id, "acknowledgement_seconds": elapsed}
+            atomic(record_path.with_suffix(".ack.log"), (json.dumps(metric, sort_keys=True) + "\n").encode())
             save_submission(record_path, record)
             return {"code": 0, "output": farm_id + "\n"}
         # These messages are emitted by fm-test-service.py before it execs the

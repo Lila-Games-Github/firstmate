@@ -217,6 +217,12 @@ assert json.loads((exchange / "responses" / (concurrent_id + ".json")).read_text
 box("receipt")
 answer, elapsed = serve("receipt", "2" * 32, "ack_receipt", ["submit", "fixture", "--harness", "trace.sh", "--suite", "--receipt", ".firstmate/receipt/receipts/suite.receipt"])
 assert answer == {"code": 0, "output": "farm-accepted\n"} and elapsed < 1, (answer, elapsed)
+metrics = list((home / "state" / "lane-submissions").glob("receipt-*.ack.log"))
+assert len(metrics) == 1, metrics
+metric = json.loads(metrics[0].read_text())
+assert metric["bridge_request_id"] == "2" * 32 and metric["farm_request_id"] == "farm-accepted", metric
+assert metric["project"] == "fixture" and metric["task"] == "receipt" and metric["sha"] == sha, metric
+assert metric["harnesses"] == ["trace.sh"] and 0 < metric["acknowledgement_seconds"] < 1, metric
 deadline = time.monotonic() + 4
 while time.monotonic() < deadline and not (base / "receipt").exists():
     time.sleep(0.1)
