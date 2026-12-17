@@ -29,7 +29,9 @@ SH
 #!/usr/bin/env bash
 case "${0##*/}" in
   fm-startup-memory-budget.test.sh) key=startup-memory; count=3 ;;
+  fm-claude-working-rules.test.sh) key=claude-working-rules; count=1 ;;
   fm-memory-rule.test.sh) key=memory-rule; count=1 ;;
+  fm-shared-captain-inheritance.test.sh) key=rule-inherit; count=11 ;;
   fm-fleet-snapshot-view.test.sh) key=fleet; count=18 ;;
   fm-wake-outcomes.test.sh) key=wake-outcomes; count=10 ;;
   fm-bearings-snapshot.test.sh)
@@ -43,6 +45,7 @@ case "${0##*/}" in
     ;;
   fm-public-followup.test.sh) key=public-followup; count=1 ;;
   fm-watch-triage.test.sh) key=watch-churn; count=1 ;;
+  fm-watch-stage-timing.test.sh) key=watch-stage; count=4 ;;
   fm-learning-candidate.test.sh) key=learning; count=1 ;;
   fm-rule-guard.test.sh) key=rule-reminder; count=1 ;;
   fm-session-start.test.sh)
@@ -80,7 +83,14 @@ case "${0##*/}" in
   fm-task-delivery.test.sh) key=remote-export; count=1 ;;
   fm-remote-child-check.test.sh) key=remote-child; count=4 ;;
   fm-dispatch-resolve.test.sh) key=dispatch-decision; count=22 ;;
-  fm-spawn-dispatch-profile.test.sh) key=dispatch-launch; count=1 ;;
+  fm-spawn-dispatch-profile.test.sh)
+    if [ "${FM_OPENROUTER_SCAN_ONLY:-0}" = 1 ]; then
+      key=openrouter-scan
+    else
+      key=dispatch-launch
+    fi
+    count=1
+    ;;
   *) exit 2 ;;
 esac
 if [ "${FM_TEST_HANG_CONSUMER:-}" = "$key" ]; then
@@ -104,13 +114,16 @@ done
 SH
   for file in \
     fm-startup-memory-budget.test.sh \
+    fm-claude-working-rules.test.sh \
     fm-memory-rule.test.sh \
+    fm-shared-captain-inheritance.test.sh \
     fm-fleet-snapshot-view.test.sh \
     fm-wake-outcomes.test.sh \
     fm-bearings-snapshot.test.sh \
     fm-captain-hold-lifecycle.test.sh \
     fm-public-followup.test.sh \
     fm-watch-triage.test.sh \
+    fm-watch-stage-timing.test.sh \
     fm-learning-candidate.test.sh \
     fm-rule-guard.test.sh \
     fm-session-start.test.sh \
@@ -200,7 +213,7 @@ SH
     FM_TEST_TIMEOUT_RECORD="$record" \
     /bin/bash bin/fm-stock-bash-compat.sh 2>&1) || rc=$?
   expect_code 0 "$rc" "default stock Bash compatibility fixture completes"
-  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 36 ] \
+  [ "$(printf '%s\n' "$out" | grep -c 'Stock Bash consumer passed::')" -eq 40 ] \
     || fail "each stock Bash consumer needs one passing verdict"
   assert_contains "$out" "ok - fixture assertion 1" \
     "default oversized route completes through the public compatibility wrapper"
@@ -229,14 +242,16 @@ test_every_hung_consumer_is_named_and_streamed() {
       || fail "$key must emit exactly one explicit verdict"
     assert_contains "$out" "one or more stock macOS Bash consumers failed" \
       "$key timeout produces the final compatibility verdict"
-    if [ "$key" != merge ] && [ "$key" != landing-conflicts ] && [ "$key" != doorbell ] && [ "$key" != lane-send ] && [ "$key" != pr-owner ] && [ "$key" != farm-results ] && [ "$key" != pr-comment-relay ] && [ "$key" != fresh-reader ]; then
+    if [ "$key" != merge ] && [ "$key" != landing-conflicts ] && [ "$key" != doorbell ] && [ "$key" != lane-send ] && [ "$key" != pr-owner ] && [ "$key" != farm-results ] && [ "$key" != pr-comment-relay ] && [ "$key" != fresh-reader ] && [ "$key" != openrouter-scan ]; then
       assert_contains "$out" "later consumer completed" \
         "$key timeout does not suppress the later PR 19 consumer"
     fi
   done <<'EOF'
 inventory|shell parse sweep
 startup-memory|startup sheet budget and shared-preference replay
+claude-working-rules|Claude primary local import and hook fallback
 memory-rule|quoted memory rule startup rendering
+rule-inherit|validated shared rules through local and remote inheritance
 startup-sheet|early startup sheet and read-only compaction
 hold-clock|hold policy through watcher, supervision and WP1 dispositions
 wake-outcomes|wake outcome acknowledgement and custom checks
@@ -263,6 +278,7 @@ fresh-reader|fresh-reader pre-send model contract
 owner-authority|authority CLI through session-start compaction
 dispatch-decision|typed dispatch decision record and validator
 dispatch-launch|spawn invokes the local launch verdict
+openrouter-scan|spawn rejects credentials before OpenRouter launch
 EOF
   pass "stock Bash compatibility: every hung consumer is named, streamed, and independently bounded"
 }

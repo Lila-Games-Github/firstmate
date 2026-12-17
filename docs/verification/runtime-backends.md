@@ -2247,3 +2247,20 @@ cd /var/home/<user>/LILA/firstmate && sleep 1 && treehouse status --json
 
 The portable regressions pinning the freed-slot report, its silence on `in-use`, its silence when the status read fails, and the alias match above are in `tests/fm-bootstrap.test.sh` (`test_recorded_slot_that_reads_free_is_reported` and `test_recorded_slot_is_identified_through_a_path_alias`).
 Refresh this proof against a scratch pool after a treehouse upgrade if the `status` vocabulary or the record shape changes.
+
+## Claude local working-rules import
+
+Verified on 2026-12-16 with Claude Code 2.1.348 on Linux using an isolated home and a synthetic final rule.
+The opt-in guard submits real model turns and checks the final rule's words after startup and compaction, then checks that a nested project clone does not receive them.
+Refresh it after a Claude upgrade:
+
+```sh
+FM_CLAUDE_RULES_LIVE_E2E=1 bin/fm-test-run.sh tests/fm-claude-working-rules-live-e2e.test.sh
+```
+
+Observed output:
+
+```text
+ok - Claude import survives compaction and stays out of a nested clone
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=26992
+```

@@ -3,6 +3,7 @@
 # Usage: . bin/fm-startup-memory-lib.sh
 # fm_startup_memory_inputs emits <kind><TAB><data-relative path>.
 # fm_startup_memory_render <kind> <data-dir> <relative> emits the counted payload.
+# sheet-marker validates an approved sheet and emits only its revision marker.
 # The shared file becomes a sheet only with exactly one standalone marker:
 # <!-- fm-working-rules revision=REV approved=YYYY-MM-DD -->
 # REV is 1-80 ASCII letters, digits, dots, underscores or dashes.
@@ -22,7 +23,7 @@ fm_startup_memory_inputs() {
 fm_startup_memory_render() {
   local kind=$1 data=$2 path="$2/$3" marker
   case "$kind" in
-    sheet|index) ;;
+    sheet|sheet-marker|index) ;;
     *) printf 'unknown startup memory input: %s\n' "$kind" >&2; return 1 ;;
   esac
   if [ -L "$data" ] || { [ -e "$data" ] && [ ! -d "$data" ]; } \
@@ -31,7 +32,7 @@ fm_startup_memory_render() {
     return 1
   fi
   case "$kind" in
-    sheet)
+    sheet|sheet-marker)
       marker=
       if [ -f "$path" ]; then
         marker=$(LC_ALL=C sed -n 's/^<!-- fm-working-rules revision=\([A-Za-z0-9._-]\{1,80\}\) approved=\([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\) -->$/\1/p' "$path") || return 1
@@ -39,14 +40,18 @@ fm_startup_memory_render() {
       case "$marker" in
         ''|*'
 '*)
-          printf '%s\n' 'WORKING_RULES_REVISION=pending-d4-v1' \
-            'Working-rules sheet: placeholder pending D4 owner review.' \
-            'Approved rules on this placeholder: 0.'
+          printf '%s\n' 'WORKING_RULES_REVISION=pending-d4-v1'
+          if [ -f "$path" ]; then
+            printf '%s\n' 'Working-rules sheet: placeholder pending D4 owner review.' \
+              'Approved rules on this placeholder: 0.'
+          else
+            printf '%s\n' 'Working-rules sheet: ABSENT.'
+          fi
           ;;
         *)
           "$SCRIPT_DIR/fm-memory-rule.py" sheet "$path" >/dev/null || return 1
           printf 'WORKING_RULES_REVISION=%s\n' "$marker"
-          cat "$path" || return 1
+          [ "$kind" = sheet-marker ] || cat "$path" || return 1
           ;;
       esac
       ;;

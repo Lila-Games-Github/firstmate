@@ -145,6 +145,7 @@ state/               runtime records and signals; gitignored
   .cursor-park-owner .cursor-park-owner.lock .turnend-cursor-blocks   Cursor stop-hook owner record, publication and commit lock, and bounded repair-nag budget; never touch
   .hash-* .count-* .stale-* .stale-since-* .churn-since-* .paused-* .wedge-escalations-* .dead-reported-* .writing-* .waiting-* .seen-* .hb-surfaced-* .last-* .heartbeat-streak   watcher internals; never touch
   .watch-triage.log  watcher's absorbed-wake debug log (size-capped); never relied on, safe to delete
+  .watch-stage-timing .watch-stage-timing.tmp  bounded watcher step history and its interrupted-rotation temp; bin/fm-watch.sh owns writes and bin/fm-watch-stage.sh reads it for stale-beat diagnostics
   .last-watcher-beat watcher liveness beacon, touched every poll (including while absorbing benign wakes); guard scripts read it
   .subsuper-* .supervise-daemon.*   sub-supervisor internals; never touch
 .no-mistakes/        local validation state and evidence; gitignored
@@ -572,6 +573,8 @@ Every claude launch's inline `--settings` JSON also carries `"attribution":{"com
 ## Crew dispatch profiles (config/crew-dispatch.json)
 
 `config/crew-dispatch.json` is an optional local, gitignored file containing natural-language rules that firstmate reads before dispatching a crewmate or scout.
+OpenRouter retains prompts for analytics, so route work containing keys, credentials, passwords, DSNs, private key blocks, or `.env` contents through Codex, Claude, or Playbot.
+For eligible OpenRouter work, choose `openrouter/deepseek/deepseek-v4.1-flash` first.
 The shell scripts do not match those rules; firstmate chooses the best matching rule with judgment and resolves its profile object or array under the operating contract in `AGENTS.md` section 4 and `quota-array-dispatch`.
 Harness profiles pass concrete `--harness`, `--model`, and `--effort` flags to `fm-spawn.sh`; Playbot profiles dispatch through `bin/fm-playbot-lanes.mjs` and never pass to `fm-spawn.sh`.
 When the file exists, `fm-spawn.sh` enforces that contract by refusing crewmate and scout spawns that lack an explicit harness (`--harness`, a positional adapter, or a raw launch command), and both spawn and Playbot lane dispatch require a current `routing-decision.json` for each task.
@@ -676,6 +679,7 @@ The reviewer records the applicable rule in the limitation text and updates `tes
 ## Mechanical model adoption
 
 `bin/fm-model-adopt.py` consumes a completed result from `bin/fm-mechanical-qualify.py`; it does not discover models, initiate trials, or schedule a check.
+The qualification runner refuses credential-like case inputs before any OpenRouter trial call; OpenRouter retains prompts, so use Codex, Claude, or Playbot for credential-bearing trials and consider `openrouter/deepseek/deepseek-v4.1-flash` first for eligible OpenRouter trials.
 Automatic adoption is disabled when private `config/model-adoption.json` is absent or has `enabled` other than `true`.
 An enabled policy has this schema:
 
@@ -684,7 +688,7 @@ An enabled policy has this schema:
   "schema": 1,
   "enabled": true,
   "mechanical_profiles": [{"rule_id": "stable-mechanical-rule", "profile_index": 0, "scope": "mechanical-only"}],
-  "eligible": [{"provider": "approved-provider", "account": "approved-account"}],
+  "eligible": [{"provider": "codex", "account": "approved-account"}],
   "max_evaluation_usd": 1.0,
   "min_interval_days": 7,
   "probation_days": 14
@@ -692,7 +696,12 @@ An enabled policy has this schema:
 ```
 
 The captain must authorize the specific rule IDs, profile indices, scope, provider accounts, spend ceiling, and review frequency before the policy is enabled.
+Eligible providers may be `codex`, `claude`, `playbot`, or `openrouter`.
 The qualification runner accepts `--provider` and `--account` to record which approved account paid for the trial; results without both cannot be adopted.
+For Codex, Claude, and Playbot, each transport response supplies `model` and `usage` with nonnegative integer `input_tokens`, `cached_input_tokens`, `cache_write_tokens`, and `output_tokens`, including zeros for unused categories; Claude also supplies `cache_write_1h_tokens`.
+Codex and Playbot input counts include cached input, and Playbot input counts also include cache writes; Claude input counts exclude both.
+The runner prices each call with that model's entry in `bin/fm-routing-prices.json` and records the entry's `as_of` date in the trial result, using the table's `as_of` when the entry has none.
+A missing model price or token count interrupts the trial with a named reason; OpenRouter continues to use transport-reported USD.
 Its `--max-usd` ceiling and observed spend must both fit the policy ceiling, and every mandatory case must have completed before a recommendation can be considered.
 Run `python3 bin/fm-model-adopt.py review --home <home> --result <trial-result.json> --rule <stable-rule-id>` after reviewing the result.
 An authorized mechanical profile changes only its selected `use` entry, even when other entries share the old model.

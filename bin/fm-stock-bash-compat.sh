@@ -37,10 +37,11 @@ DISPATCH_DECISION_TIMEOUT=${FM_STOCK_BASH_DISPATCH_DECISION_TIMEOUT:-60}
 DISPATCH_LAUNCH_TIMEOUT=${FM_STOCK_BASH_DISPATCH_LAUNCH_TIMEOUT:-90}
 REQUEST_INTAKE_TIMEOUT=${FM_STOCK_BASH_REQUEST_INTAKE_TIMEOUT:-120}
 HOLD_CLOCK_TIMEOUT=${FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT:-120}
+WATCH_STAGE_TIMEOUT=${FM_STOCK_BASH_WATCH_STAGE_TIMEOUT:-120}
 selected=all
 if [ "$#" -gt 0 ]; then
   if [ "$#" -ne 2 ] || [ "$1" != --consumer ]; then
-    echo "usage: $0 [--consumer parse|startup-memory|memory-rule|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|dispatch-decision|dispatch-launch|request-intake|owner-authority|hold-clock]" >&2
+    echo "usage: $0 [--consumer parse|startup-memory|claude-working-rules|memory-rule|rule-inherit|startup-sheet|fleet|bearings|oversized|public-followup|watch-churn|watch-stage|learning|rule-reminder|startup-rule-reminder|merge|pr-decide|landing|landing-spec|landing-conflicts|worker-timing|teardown-farm|doorbell|lane-send|pr-owner|farm-results|pr-comment-relay|pr-wait|wake-outcomes|fresh-reader|remote-landing|remote-export|remote-child|fix-stage|dispatch-decision|dispatch-launch|openrouter-scan|request-intake|owner-authority|hold-clock]" >&2
     exit 2
   fi
   selected=$2
@@ -56,6 +57,7 @@ validate_timeout() {
 }
 validate_timeout FM_STOCK_BASH_PARSE_TIMEOUT "$PARSE_TIMEOUT"
 validate_timeout FM_STOCK_BASH_HOLD_CLOCK_TIMEOUT "$HOLD_CLOCK_TIMEOUT"
+validate_timeout FM_STOCK_BASH_WATCH_STAGE_TIMEOUT "$WATCH_STAGE_TIMEOUT"
 validate_timeout FM_STOCK_BASH_FLEET_TIMEOUT "$FLEET_TIMEOUT"
 validate_timeout FM_STOCK_BASH_BEARINGS_TIMEOUT "$BEARINGS_TIMEOUT"
 validate_timeout FM_STOCK_BASH_BEARINGS_OVERSIZED_TIMEOUT "$BEARINGS_OVERSIZED_TIMEOUT"
@@ -150,9 +152,15 @@ ln -sf "$STOCK_BASH" "$memory_runtime_dir/bash"
 run_consumer startup-memory "startup sheet budget and shared-preference replay" "$FLEET_TIMEOUT" 3 \
   env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" FM_STARTUP_MEMORY_TEST_ONLY=delivery \
   "$STOCK_BASH" "$ROOT/tests/fm-startup-memory-budget.test.sh"
+run_consumer claude-working-rules "Claude primary local import and hook fallback" "$FLEET_TIMEOUT" 1 \
+  env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" \
+  "$STOCK_BASH" "$ROOT/tests/fm-claude-working-rules.test.sh"
 run_consumer memory-rule "quoted memory rule startup rendering" "$FLEET_TIMEOUT" 1 \
   env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" \
   "$STOCK_BASH" "$ROOT/tests/fm-memory-rule.test.sh"
+run_consumer rule-inherit "validated shared rules through local and remote inheritance" "$FLEET_TIMEOUT" 11 \
+  env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" \
+  "$STOCK_BASH" "$ROOT/tests/fm-shared-captain-inheritance.test.sh"
 run_consumer startup-sheet "early startup sheet and read-only compaction" "$FLEET_TIMEOUT" 2 \
   env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" FM_SESSION_START_TEST_ONLY=sheet-delivery \
   "$STOCK_BASH" "$ROOT/tests/fm-session-start.test.sh"
@@ -174,6 +182,9 @@ run_consumer public-followup "public-followup empty-lock register" "$PUBLIC_FOLL
 run_consumer watch-churn "watcher churn deferral" "$WATCH_CHURN_TIMEOUT" 1 \
   env FM_TEST_ONLY=test_turn_ended_churn_existing_marker_absorbed \
   "$STOCK_BASH" "$ROOT/tests/fm-watch-triage.test.sh"
+run_consumer watch-stage "watch stage diagnostics from the watcher through the guard" "$WATCH_STAGE_TIMEOUT" 4 \
+  env PATH="$memory_runtime_dir:$PATH" FM_TEST_BASE_PATH="$memory_runtime_dir:$PATH" \
+  FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-watch-stage-timing.test.sh"
 run_consumer learning "PR 18 learning-candidate NUL enumeration" "$LEARNING_TIMEOUT" 1 \
   env FM_LEARNING_TEST_ONLY=stock-bash-summary-enumeration \
   "$STOCK_BASH" "$ROOT/tests/fm-learning-candidate.test.sh"
@@ -244,6 +255,8 @@ run_consumer dispatch-decision "typed dispatch decision record and validator" "$
   "$STOCK_BASH" "$ROOT/tests/fm-dispatch-resolve.test.sh"
 run_consumer dispatch-launch "spawn invokes the local launch verdict" "$DISPATCH_LAUNCH_TIMEOUT" 1 \
   env FM_ROUTING_LAUNCH_ONLY=1 "$STOCK_BASH" "$ROOT/tests/fm-spawn-dispatch-profile.test.sh"
+run_consumer openrouter-scan "spawn rejects credentials before OpenRouter launch" "$DISPATCH_LAUNCH_TIMEOUT" 1 \
+  env FM_OPENROUTER_SCAN_ONLY=1 "$STOCK_BASH" "$ROOT/tests/fm-spawn-dispatch-profile.test.sh"
 # Intake calls the existing home-addressed backlog and captain-hold shells.
 run_consumer request-intake "multi-action request backlog and hold entrypoints" "$REQUEST_INTAKE_TIMEOUT" 6 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-request-intake.test.sh"

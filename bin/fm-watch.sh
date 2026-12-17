@@ -2057,6 +2057,7 @@ if ! fm_lock_try_acquire "$WATCH_LOCK"; then
       beat_age=$(fm_path_age "$BEAT")
       if [ "$beat_age" -ge "$WATCHER_STALE_GRACE" ]; then
         echo "watcher: lock held by live pid $FM_LOCK_HELD_PID but heartbeat is stale for ${beat_age}s (>${WATCHER_STALE_GRACE}s); inspect or stop that watcher before re-arming." >&2
+        "$SCRIPT_DIR/fm-watch-stage.sh" diagnose "$STATE" "$FM_LOCK_HELD_PID" >&2 || true
         exit 1
       fi
     elif [ "$(fm_path_age "$WATCH_LOCK")" -ge "$WATCHER_STALE_GRACE" ]; then
@@ -2259,6 +2260,53 @@ trap 'exit 1' HUP INT TERM
 # ${BASHPID:-$$} from this same main shell). Read directly, never via a command
 # substitution, so it matches the stored holder pid for the self-eviction check.
 WATCHER_PID=${BASHPID:-$$}
+WATCH_STAGE_TOKEN="$WATCHER_PID:$(date +%s)"
+WATCH_STAGE_BASE_EPOCH=${WATCH_STAGE_TOKEN#*:}
+WATCH_STAGE_BASE_SECONDS=$SECONDS
+WATCH_STAGE_CYCLE=0
+WATCH_STAGE_NAME=
+WATCH_STAGE_STARTED=0
+WATCH_STAGE_RECORD="$STATE/.watch-stage-timing"
+if [ -L "$WATCH_STAGE_RECORD" ] || { [ -e "$WATCH_STAGE_RECORD" ] && [ ! -f "$WATCH_STAGE_RECORD" ]; }; then
+  echo "watcher: stage timing record is not a regular file" >&2
+  exit 1
+fi
+printf '%s\n' "$WATCH_STAGE_TOKEN" > "$WATCH_LOCK/stage-token" || true
+
+# Each line is one small, fixed-shape event. The lock token rejects a previous
+# watcher's record, and an incomplete final line is ignored by the reader.
+# Retain a bounded tail at cycle boundaries; never truncate the live record.
+watch_stage() {  # <fixed stage name>
+  local now=$((WATCH_STAGE_BASE_EPOCH + SECONDS - WATCH_STAGE_BASE_SECONDS))
+  if [ -n "$WATCH_STAGE_NAME" ]; then
+    printf 'end\t%s\t%s\t%s\t%s\t%s\nstart\t%s\t%s\t%s\t%s\n' \
+      "$WATCH_STAGE_TOKEN" "$WATCH_STAGE_CYCLE" "$WATCH_STAGE_NAME" "$now" \
+      "$((now - WATCH_STAGE_STARTED))" \
+      "$WATCH_STAGE_TOKEN" "$WATCH_STAGE_CYCLE" "$1" "$now" \
+      >> "$WATCH_STAGE_RECORD" || true
+  else
+    printf 'start\t%s\t%s\t%s\t%s\n' \
+      "$WATCH_STAGE_TOKEN" "$WATCH_STAGE_CYCLE" "$1" "$now" \
+      >> "$WATCH_STAGE_RECORD" || true
+  fi
+  WATCH_STAGE_NAME=$1
+  WATCH_STAGE_STARTED=$now
+}
+
+watch_stage_next_cycle() {
+  local tmp
+  WATCH_STAGE_CYCLE=$((WATCH_STAGE_CYCLE + 1))
+  tmp="$WATCH_STAGE_RECORD.tmp"
+  if [ -f "$WATCH_STAGE_RECORD" ] && [ ! -L "$WATCH_STAGE_RECORD" ]; then
+    rm -f "$tmp"
+    if tail -n 96 "$WATCH_STAGE_RECORD" > "$tmp"; then
+      mv -f "$tmp" "$WATCH_STAGE_RECORD" || rm -f "$tmp"
+    else
+      rm -f "$tmp"
+    fi
+  fi
+  watch_stage cycle-setup
+}
 printf '%s\n' "$FM_HOME" > "$WATCH_LOCK/fm-home" || true
 printf '%s\n' "$WATCH_PATH" > "$WATCH_LOCK/watcher-path" || true
 # shellcheck disable=SC2034 # Consumed by wake() in the separately linted transition owner.
@@ -2436,6 +2484,7 @@ while :; do
   if [ "$(cat "$WATCH_LOCK/pid" 2>/dev/null || true)" != "$WATCHER_PID" ]; then
     exit 0
   fi
+  watch_stage_next_cycle
 
   # Liveness beacon for fm-guard.sh: a fresh mtime here means a watcher is
   # alive. Supervision scripts warn when this goes stale with tasks in flight.
@@ -2443,8 +2492,10 @@ while :; do
 
   # Settle any candidate made ready by a worker or a previous watcher cycle
   # before an unrelated wake can end this cycle.
+  watch_stage landing-auto-land
   landing_auto_land_tick
 
+  watch_stage home-summary
   if [ "$(age_of "$STATE/home-summary.json")" -ge "$HOME_SUMMARY_INTERVAL" ]; then
     home_summary_refresh_detached
   fi
@@ -2452,13 +2503,16 @@ while :; do
   # Bearings publishes reconcile asks as local one-shot request files and
   # returns before any mate delivery. Supervision owns their later delivery;
   # a skipped or failed request remains durable for another poll.
+  watch_stage secondmate-reconcile
   if reconcile_requests_pending; then
     reconcile_requests_detached
   fi
 
   # Answer Playbot lane helper requests well inside the requester's wait.
+  watch_stage lane-requests
   lane_requests_serve_detached
 
+  watch_stage pr-comment-relay
   if [ "$PR_COMMENT_RELAY_SECS" -gt 0 ] \
     && [ "$(age_of "$STATE/.last-pr-comment-relay")" -ge "$PR_COMMENT_RELAY_SECS" ]; then
     pr_comment_relay_detached
@@ -2469,10 +2523,12 @@ while :; do
   # parent reports, observe backend busy/idle turn completion, send one recovery
   # repost after grace, and escalate once if the recovery turn is also missed.
   # No conversation scraping; unresolved records are never silently expired.
+  watch_stage pending-replies
   fm_pending_reply_tick "$STATE" || true
 
   # A persisted next-check deadline remains meaningful if its producer has no
   # fresh output, or the ordinary slow-check cadence has not arrived yet.
+  watch_stage wait-deadlines
   if fm_wake_resume_due; then
     [ -z "$FM_WAKE_RESUMED_REASON" ] || wake "$FM_WAKE_RESUMED_REASON"
   else
@@ -2482,6 +2538,7 @@ while :; do
   # Timed backlog holds need a clock even after their worker endpoint retires.
   # This common path covers every harness/backend; scan only emits WP1 review
   # rows, and never executes work or treats owner silence as approval.
+  watch_stage hold-clock
   if [ "$(age_of "$STATE/.last-hold-clock-scan")" -ge "${FM_HOLD_SCAN_SECS:-60}" ]; then
     hold_clock_out=
     if hold_clock_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
@@ -2497,6 +2554,7 @@ while :; do
   # A live secondmate endpoint does not prove that its own wake loop is alive.
   # Observe the foreign queue before the rest of this cycle so an aged row wakes
   # the parent without consuming or rewriting the receiving home's record.
+  watch_stage secondmate-wake-stall
   secondmate_wake_stall_tick || {
     echo "watcher: secondmate wake-loop observation failed" >&2
     exit 1
@@ -2506,11 +2564,13 @@ while :; do
   # each registered source has its own child blocking on that source, and this
   # only republishes results already captured durably and restarts a source
   # whose owner is gone. It is a no-op with nothing registered.
+  watch_stage process-events
   if [ -d "$STATE/procevent" ]; then
     FM_HOME="$FM_HOME" "$SCRIPT_DIR/fm-procevent.sh" reconcile >/dev/null 2>&1 || true
   fi
   # Stages persist independently of panes and status prose. Only enrolled homes
   # pay for this scan; the journal retains age and queue acknowledgement.
+  watch_stage fix-stage
   for stage_file in "$STATE"/*.stage; do
     [ -e "$stage_file" ] || [ -L "$stage_file" ] || continue
     if ! FM_STATE_OVERRIDE="$STATE" "$SCRIPT_DIR/fm-fix-stage.sh" scan; then
@@ -2520,10 +2580,12 @@ while :; do
   done
   # Then deliver any queued-but-unsurfaced result, including one a runner
   # published while this watcher was between cycles.
+  watch_stage process-event-results
   procevent_surface_queued
 
   # Parked no-mistakes gates belong to the worker. The classifier proves the
   # run identity, and the inbox writer deduplicates the same gate on each poll.
+  watch_stage worker-gates
   if [ "$(age_of "$STATE/.last-worker-gate-scan")" -ge 30 ]; then
     if FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
       "$SCRIPT_DIR/fm-worker-gate-doorbell.sh" scan >/dev/null 2>&1; then
@@ -2535,11 +2597,13 @@ while :; do
 
   # A process-event result carries richer adapter-owned wake context than the
   # generic recovery reason, so give that owner first refusal.
+  watch_stage recovery-resurface
   resurface_after_downtime
 
   # The existing poll loop also owns the bounded inactive-outcome cadence.
   # This is mechanical and silent unless a durable terminal-outcome obligation
   # was created, so quiet cycles never wake firstmate or consume model tokens.
+  watch_stage inactive-outcomes
   inactive_out=
   if inactive_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     "$SCRIPT_DIR/fm-inactive-reconcile.sh" scan 2>/dev/null); then
@@ -2554,6 +2618,7 @@ while :; do
   # cadence (bin/fm-landing-queue-sweep.sh), so the line never waits on a worker
   # turn. Silent unless a passed check awaits landing or the farm went dark.
   # A sweep that cannot run wakes once per distinct error, never every poll.
+  watch_stage landing-queue
   landing_rc=0
   landing_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
     "$SCRIPT_DIR/fm-landing-queue-sweep.sh" 2>&1) || landing_rc=$?
@@ -2576,12 +2641,14 @@ while :; do
   # A verified speculative front car in a registered local-only +yolo project
   # lands through the guarded candidate path here, without waiting for a
   # conversational wake turn. The helper rechecks current queue state itself.
+  watch_stage landing-auto-land
   landing_auto_land_tick
 
   # Finished test-farm results reach their tasks whatever hook the request had,
   # and open requests are listed for the stale triage (bin/fm-farm-results.py).
   # Silent unless a result could not be delivered; a sweep that cannot run
   # wakes once per distinct error, never every poll.
+  watch_stage farm-results
   if [ "$(age_of "$STATE/.last-farm-results-sweep")" -ge "$FARM_RESULTS_SECS" ]; then
     farm_rc=0
     farm_out=$(FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
@@ -2612,6 +2679,7 @@ while :; do
   # CHECK_INTERVAL; unfinished passes resume on the next cycle.
   # An empty home has a complete zero-check pass; avoid manifest and clock
   # process startup on its latency-sensitive signal path.
+  watch_stage check-sweep
   check_empty_pass=0
   if [ ! -e "$STATE/.check-pass" ] \
     && [ "$(age_of "$STATE/.last-check")" -ge "$CHECK_INTERVAL" ] \
@@ -2851,6 +2919,7 @@ EOF
   # hook land seconds apart, and reporting them as separate actionable wakes
   # costs a full firstmate turn each. The re-scan also picks up a newer
   # signature for an already-pending file (last write wins below).
+  watch_stage signal-scan
   pending=$(scan_signals)
   if [ -n "$pending" ]; then
     sleep "$SIGNAL_GRACE"
@@ -2992,6 +3061,7 @@ EOF
   # stale hash is surfaced, absorbed, or timed toward escalation once (.stale-*
   # remembers the hash already classified, or the declaration a busy pane's
   # crossed turn bound already handed to the away-mode daemon).
+  watch_stage pane-scan
   while IFS= read -r w; do
     kind=$(window_kind "$w")
     task=$(window_to_task "$w" "$STATE")
@@ -3223,6 +3293,7 @@ EOF
   # surfaced non-heartbeat wake.
   # Remote child progress has its own fixed heartbeat cadence. The remote read
   # runs off this watcher's beacon path and queues its own durable check rows.
+  watch_stage heartbeat
   if [ "$(age_of "$STATE/.last-remote-child-check")" -ge 600 ]; then
     remote_child_check_detached
     touch "$STATE/.last-remote-child-check"
@@ -3264,5 +3335,6 @@ EOF
 
   # Terminal wait: a bounded native-event wait for push-capable homes (herdr),
   # else the blind poll sleep. See event_wait_or_sleep.
+  watch_stage event-wait
   event_wait_or_sleep
 done

@@ -9,7 +9,10 @@ Usage:
     --min-sample COUNT --output FILE
 
 The transport receives one JSON request on stdin and returns one JSON object on
-stdout: status (complete, incomplete, refuse), result, reason, and usd.
+stdout: status (complete, incomplete, refuse), result, and reason. OpenRouter
+returns usd. Codex, Claude, and Playbot return model and usage with input_tokens,
+cached_input_tokens, cache_write_tokens, and output_tokens; Claude also returns
+cache_write_1h_tokens. Counts are nonnegative integers, including explicit zeros.
 It must be a text-only model adapter with no tools or access to
 production task systems. The runner clears the environment and gives each call
 a fresh HOME and working directory. A transport is responsible for enforcing
@@ -26,6 +29,12 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from fm_openrouter_secret_scan import first_finding
+
+
+PRICES = Path(__file__).with_name("fm-routing-prices.json")
+TOKEN_PROVIDERS = {"codex", "claude", "playbot"}
 
 
 class Invalid(Exception):
@@ -87,7 +96,54 @@ def score(case, response):
     return expected["reason_contains"].casefold() in response["reason"].casefold() and not response["result"].strip()
 
 
-def call_transport(executable, profile, case, ceiling, deadline):
+def priced_cost(response, provider, prices):
+    if provider not in TOKEN_PROVIDERS:
+        return positive(response.get("usd"), "transport usd"), None
+    model = response.get("model")
+    if not isinstance(model, str) or not model:
+        raise Invalid(f"{provider} transport model unavailable")
+    rate = prices["models"].get(model)
+    if not isinstance(rate, dict):
+        raise Invalid(f"{provider} model {model}: price entry unavailable")
+    usage = response.get("usage")
+    keys = ["input_tokens", "cached_input_tokens", "cache_write_tokens", "output_tokens"]
+    if provider == "claude":
+        keys.append("cache_write_1h_tokens")
+    if not isinstance(usage, dict):
+        raise Invalid(f"{provider} model {model}: token counts unavailable")
+    for key in keys:
+        if type(usage.get(key)) is not int or usage[key] < 0:
+            raise Invalid(f"{provider} model {model}: {key} token count unavailable")
+    one_hour = usage.get("cache_write_1h_tokens", 0)
+    if provider == "claude" and one_hour > usage["cache_write_tokens"]:
+        raise Invalid(f"{provider} model {model}: cache_write_1h_tokens exceeds cache_write_tokens")
+    input_tokens = usage["input_tokens"]
+    if provider in ("codex", "playbot"):
+        input_tokens -= usage["cached_input_tokens"]
+        if provider == "playbot":
+            input_tokens -= usage["cache_write_tokens"]
+        if input_tokens < 0:
+            raise Invalid(f"{provider} model {model}: token counts do not reconcile")
+    for key in ("input", "cached_input", "output"):
+        positive(rate.get(key), f"{model} {key} price")
+    if usage["cache_write_tokens"]:
+        positive(rate.get("cache_write"), f"{model} cache_write price")
+    if one_hour:
+        positive(rate.get("cache_write_1h"), f"{model} cache_write_1h price")
+    usd = (input_tokens * rate["input"]
+           + usage["cached_input_tokens"] * rate["cached_input"]
+           + (usage["cache_write_tokens"] - one_hour) * rate.get("cache_write", 0)
+           + one_hour * rate.get("cache_write_1h", 0)
+           + usage["output_tokens"] * rate["output"]) / 1_000_000
+    as_of = rate.get("as_of", prices.get("as_of"))
+    if not isinstance(as_of, str) or not as_of:
+        raise Invalid(f"{provider} model {model}: price as_of date unavailable")
+    if usd <= 0:
+        raise Invalid(f"{provider} model {model}: token counts yielded no priced usage")
+    return usd, as_of
+
+
+def call_transport(executable, profile, case, ceiling, deadline, provider, prices):
     packet = {
         "profile": profile,
         "case_id": case["id"],
@@ -113,7 +169,7 @@ def call_transport(executable, profile, case, ceiling, deadline):
         raise Invalid("transport returned an invalid status")
     if not isinstance(response.get("result"), str) or not isinstance(response.get("reason"), str):
         raise Invalid("transport omitted text result or reason")
-    response["usd"] = positive(response.get("usd"), "transport usd")
+    response["usd"], response["price_as_of"] = priced_cost(response, provider, prices)
     response["wall_seconds"] = time.monotonic() - started
     return response
 
@@ -140,6 +196,15 @@ def run(args, suite):
     cases = suite["cases"]
     if args.min_sample != len(cases):
         raise Invalid("min-sample must equal the full frozen suite size")
+    if args.provider == "openrouter" or any(
+        "openrouter/" in profile.lower() for profile in (args.incumbent, args.candidate)
+    ):
+        for case in cases:
+            finding = first_finding(case["input"])
+            if finding:
+                line, label = finding
+                raise Invalid(f"{args.cases}: {case['id']} input line {line}: OpenRouter credential scan refused {label}")
+    prices = json.loads(PRICES.read_text(encoding="utf-8")) if args.provider in TOKEN_PROVIDERS else None
     result = {
         "scope": "mechanical-only", "recommendation": "inconclusive",
         "incumbent": args.incumbent, "candidate": args.candidate,
@@ -157,11 +222,16 @@ def run(args, suite):
                 if time.monotonic() >= deadline or result["spent_usd"] + call_ceiling > budget + 1e-9:
                     result["reason"] = "declared trial budget exhausted before next call"
                     return result
-                response = call_transport(str(executable), profile, case, call_ceiling, deadline)
+                response = call_transport(str(executable), profile, case, call_ceiling, deadline,
+                                          args.provider, prices)
                 result["completed_calls"] += 1
                 result["spent_usd"] += response["usd"]
                 row[side] = {"pass": score(case, response), "usd": response["usd"],
+                             "price_as_of": response["price_as_of"],
                              "wall_seconds": response["wall_seconds"], "status": response["status"]}
+                if args.provider in TOKEN_PROVIDERS:
+                    row[side]["model"] = response["model"]
+                    row[side]["usage"] = response["usage"]
                 if response["usd"] > call_ceiling + 1e-9 or result["spent_usd"] > budget + 1e-9:
                     result["reason"] = "transport reported a trial spend overrun; stopped"
                     result["cases"].append(row)

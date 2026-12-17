@@ -139,7 +139,7 @@ elif sys.argv[1] == "submit":
     harnesses = [sys.argv[i + 1] for i, value in enumerate(sys.argv[:-1]) if value == "--harness"]
     status.write_text(json.dumps({"requests": [{"id": "farm-late-1", "project": project,
         "task": task, "original_sha": sha, "state": "running", "options": {"harnesses": harnesses}}]}))
-    time.sleep(3)
+    time.sleep(20)
     print("farm-late-1")
 else:
     sys.exit(2)
@@ -181,6 +181,35 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worker" > "$tmp/late-serve.out" &
 serve_pid=$!
+# A serving lane keeps its own task lock while the farm submission waits.
+# The real watcher must still answer another lane and refresh its beacon.
+mkdir -p "$late_home/config"
+python3 "$bridge" prepare "$late_home" other "$worker" > /dev/null
+printf 'kind=lane\nworktree=%s\n' "$worker" > "$late_home/state/late.meta"
+printf 'kind=lane\nworktree=%s\nlanding_branch=%s\n' "$worker" "$landing" > "$late_home/state/other.meta"
+FM_HOME="$late_home" FM_POLL=0 FM_SIGNAL_GRACE=0 FM_CHECK_INTERVAL=999999 FM_HEARTBEAT=999999 \
+  "$ROOT/bin/fm-watch.sh" > "$tmp/late-watch.out" 2>&1 &
+lane_watch_pid=$!
+cleanup_lane_watch() {
+  kill -TERM "$lane_watch_pid" 2>/dev/null || true
+  wait "$lane_watch_pid" 2>/dev/null || true
+  fm_test_cleanup
+}
+trap cleanup_lane_watch EXIT
+(cd "$worker" && FM_LANE_REQUEST_WAIT=15 python3 .firstmate/other/fm-lane-workspace-bridge.py request base-check "$landing" > "$tmp/other-lane.out" 2>&1) &
+other_pid=$!
+wait "$other_pid" || fail "another lane waited behind the held lock: $(cat "$tmp/other-lane.out")"
+grep -q 'current:' "$tmp/other-lane.out" || fail "another lane received no base verdict: $(cat "$tmp/other-lane.out")"
+first_beat=$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$late_home/state/.last-watcher-beat")
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  sleep 1
+  last_beat=$(python3 -c 'import os,sys; print(os.stat(sys.argv[1]).st_mtime_ns)' "$late_home/state/.last-watcher-beat")
+  [ "$last_beat" -gt "$first_beat" ] && break
+done
+[ "$last_beat" -gt "$first_beat" ] || fail 'held lane stopped the watcher beacon'
+kill -0 "$serve_pid" 2>/dev/null || fail 'held lane finished before the independent lane and beacon checks'
+kill -TERM "$lane_watch_pid" 2>/dev/null || true
+wait "$lane_watch_pid" 2>/dev/null || true
 if wait "$submit_pid"; then
   fail "late submit claimed admission before its response"
 fi
@@ -257,6 +286,7 @@ printf 'suite receipt\n' > "$shape_box/receipts/suite.receipt"
 export FAKE_FARM_LOG="$tmp/shape-submits.jsonl"
 python3 - "$shape_code/fm-lane-workspace-bridge.py" "$shape_home" "$worker" "$shape_box" "$FAKE_FARM_LOG" <<'PY'
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -281,6 +311,9 @@ cases = [
 accepted = 0
 refused = 0
 for name, args, valid, reason in cases:
+    # Each shape is an independent submission, rather than a retry of the
+    # previous shape for the same task and exact commit.
+    shutil.rmtree(Path(home) / "state" / "lane-submissions", ignore_errors=True)
     (box / "requests" / f"{name}.json").write_text(json.dumps({"op": "test-service", "args": args}))
     subprocess.run([sys.executable, bridge, "serve", home, "shape", worker], check=True, capture_output=True, text=True)
     response = json.loads((box / "responses" / f"{name}.json").read_text())
