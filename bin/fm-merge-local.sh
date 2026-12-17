@@ -38,6 +38,10 @@
 # After landing, it runs fm-landing-queue.sh reconcile for that landing branch,
 # so the landed car and the train's next car are steered, including when the landed
 # receipt then fails to record and the script exits 3; a failure there only warns.
+# After releasing the merge locks and reconciling the landing queue, it attempts
+# guarded copy return through bin/fm-return-landed-copies.sh. A successful
+# receipt writes state/<id>.local-merge-return with the landed SHA and timestamp
+# for pre-allocation recovery if that immediate return is refused or interrupted.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -373,6 +377,7 @@ merge_status=0
 }
 git -C "$PROJ" merge --ff-only "$INCOMING_SHA" >/dev/null || merge_status=$?
 [ "$merge_status" -eq 0 ] || exit "$merge_status"
+MERGED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 health_status=0
 if [ "$QUICK_RECEIPT" -eq 0 ]; then
   fm_health_store "$MERGE_RECEIPT_STAGE" "$DATA" "$HEALTH_KEY" || health_status=$?
@@ -404,3 +409,23 @@ echo "merged $BRANCH into local $TARGET ($before -> $after) in $PROJ"
 [ "$INCOMING_COUNT" -eq 0 ] || echo "landing tip remains red; make-it-green task $GREEN_TASK is open; baseline receipt $RECORDED_RECEIPT"
 reconcile_landing_queue
 check_landing_conflicts
+if [ ! -L "$STATE/$ID.local-merge-return" ]; then
+  return_marker=$(mktemp "$STATE/.local-merge-return.XXXXXX") || return_marker=
+  if [ -n "$return_marker" ]; then
+    if printf 'sha=%s\nmerged_at=%s\n' "$INCOMING_SHA" "$MERGED_AT" > "$return_marker" \
+        && chmod 0600 "$return_marker" \
+        && mv -- "$return_marker" "$STATE/$ID.local-merge-return"; then
+      :
+    else
+      rm -f -- "$return_marker"
+      echo "warning: landed $ID but its return retry marker could not be written" >&2
+    fi
+  else
+    echo "warning: landed $ID but its return retry marker could not be created" >&2
+  fi
+else
+  echo "warning: landed $ID but its return retry marker path is a symlink" >&2
+fi
+FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" FM_DATA_OVERRIDE="$DATA" \
+  "$SCRIPT_DIR/fm-return-landed-copies.sh" task "$ID" "$MERGED_AT" \
+  || echo "warning: landed $ID still needs guarded copy return" >&2

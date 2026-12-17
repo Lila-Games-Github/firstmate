@@ -2779,9 +2779,10 @@ test_retained_row_artifacts_survive_captain_answers() {
     FM_STATE_OVERRIDE="$home/state" "$ROOT/bin/fm-merge-local.sh" "$local_id" --receipt "$home/local.receipt" \
     > "$home/local-merge.out" 2> "$home/local-merge.err" \
     || fail "approved local merge failed: $(cat "$home/local-merge.err")"
-  run_teardown "$home" "$local_id" > "$home/local-teardown.out" \
-    2> "$home/local-teardown.err" \
-    || fail "released local cleanup failed: $(cat "$home/local-teardown.err")"
+  assert_absent "$home/state/$local_id.meta" \
+    "released local copy remained after its approved merge"
+  assert_grep "$local_id" "$home/data/merge-returns.jsonl" \
+    "released local merge did not record its guarded return"
 
   released_id=sample-released-report
   released_pr=https://github.com/sample/sample/pull/24
@@ -3708,7 +3709,13 @@ SH
     "$home/race-pr-teardown.err" \
     "PR cleanup was not refused by the merge's task control lock"
   [ "$merge_rc" -eq 0 ] || fail "the serialized PR merge failed after cleanup was refused"
-  assert_present "$home/state/$id.meta" "the refused PR cleanup removed task metadata"
+  if [ -e "$home/state/$id.meta" ]; then
+    assert_grep 'guarded teardown refused' "$home/race-pr.err" \
+      "the merged PR did not report its protected copy"
+  else
+    assert_grep "\"task_id\": \"$id\"" "$home/data/merge-returns.jsonl" \
+      "the PR copy disappeared without a guarded return record"
+  fi
   assert_grep 'pr merge 33 ' "$home/gh.log" \
     "the serialized PR merge did not reach the forge after cleanup was refused"
 
@@ -3794,8 +3801,14 @@ SH
     "local cleanup was not refused by the merge's task control lock"
   [ "$local_merge_rc" -eq 0 ] || fail "the serialized local merge failed after cleanup was refused"
   [ "$after" != "$before" ] || fail "the serialized local merge did not fast-forward main"
-  assert_present "$local_home/state/$local_id.meta" \
-    "the refused local cleanup removed task metadata"
+  if [ -e "$local_home/state/$local_id.meta" ]; then
+    assert_grep 'guarded teardown refused' "$local_home/race-local.err" \
+      "the local merge did not report its protected copy"
+  else
+    assert_grep "\"task_id\": \"$local_id\"" \
+      "$local_home/data/merge-returns.jsonl" \
+      "the local copy disappeared without a guarded return record"
+  fi
   pass "merge entrypoints own task state before forced cleanup can retire it"
 }
 
@@ -3830,11 +3843,10 @@ test_released_merge_passes_the_entrypoint_and_lands() {
     "the approved merge remained captain-held after its release"
   run_pr_merge "$home" "$id" "$pr" > "$home/merge.out" 2> "$home/merge.err" \
     || fail "the released merge was refused: $(cat "$home/merge.err")"
-  PATH="$home/fakebin:$PATH" FM_ROOT_OVERRIDE="$ROOT" FM_HOME="$home" \
-    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    FM_CONFIG_OVERRIDE="$home/config" "$TEARDOWN" "$id" --force \
-    > "$home/teardown.out" 2> "$home/teardown.err" \
-    || fail "the released merge cleanup failed: $(cat "$home/teardown.err")"
+  assert_absent "$home/state/$id.meta" \
+    "released PR copy remained after its approved merge"
+  assert_grep "$id" "$home/data/merge-returns.jsonl" \
+    "released PR merge did not record its guarded return"
   json=$(run_bearings "$home") || fail "Bearings failed after the released merge lifecycle"
   printf '%s' "$json" | jq -e --arg id "$id" --arg pr "$pr" \
     '.landed | any(.id == $id and .artifact == $pr)' >/dev/null \

@@ -2869,6 +2869,9 @@ EOF
           retire_merged_pr_poll "$id"
           pr_poll_control_release || exit 1
           check_pass_advance || exit 1
+          FM_HOME="$FM_HOME" FM_STATE_OVERRIDE="$STATE" \
+            "$SCRIPT_DIR/fm-return-landed-copies.sh" task "$id" \
+            || triage_log "merged task $id still needs guarded copy return"
           if [ "$FM_MERGE_OUTCOME_ALREADY_RECORDED" = true ]; then
             triage_log "absorbed duplicate merged PR poll result for $id"
             continue
