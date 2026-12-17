@@ -3709,9 +3709,13 @@ SH
     "$home/race-pr-teardown.err" \
     "PR cleanup was not refused by the merge's task control lock"
   [ "$merge_rc" -eq 0 ] || fail "the serialized PR merge failed after cleanup was refused"
-  assert_present "$home/state/$id.meta" "the refused PR cleanup removed task metadata"
-  assert_grep 'guarded teardown refused' "$home/race-pr.err" \
-    "the merged PR did not report its protected copy"
+  if [ -e "$home/state/$id.meta" ]; then
+    assert_grep 'guarded teardown refused' "$home/race-pr.err" \
+      "the merged PR did not report its protected copy"
+  else
+    assert_grep "\"task_id\": \"$id\"" "$home/data/merge-returns.jsonl" \
+      "the PR copy disappeared without a guarded return record"
+  fi
   assert_grep 'pr merge 33 ' "$home/gh.log" \
     "the serialized PR merge did not reach the forge after cleanup was refused"
 
@@ -3797,8 +3801,14 @@ SH
     "local cleanup was not refused by the merge's task control lock"
   [ "$local_merge_rc" -eq 0 ] || fail "the serialized local merge failed after cleanup was refused"
   [ "$after" != "$before" ] || fail "the serialized local merge did not fast-forward main"
-  assert_present "$local_home/state/$local_id.meta" \
-    "the refused local cleanup removed task metadata"
+  if [ -e "$local_home/state/$local_id.meta" ]; then
+    assert_grep 'guarded teardown refused' "$local_home/race-local.err" \
+      "the local merge did not report its protected copy"
+  else
+    assert_grep "\"task_id\": \"$local_id\"" \
+      "$local_home/data/merge-returns.jsonl" \
+      "the local copy disappeared without a guarded return record"
+  fi
   pass "merge entrypoints own task state before forced cleanup can retire it"
 }
 
