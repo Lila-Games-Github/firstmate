@@ -5588,7 +5588,7 @@ function supervisionSidecarPath(state, taskId) {
 // calls the bridge with a Firstmate home or runs the privileged helper commands.
 function laneWorkspaceBridge(verb, state, taskId, root) {
   const script = new URL("./fm-lane-workspace-bridge.py", import.meta.url);
-  const result = spawnSync("python3", [script.pathname, verb, path.dirname(state), taskId, root], {
+  const result = spawnSync("python3", [script.pathname, verb === "collect" ? "collect-only" : verb, path.dirname(state), taskId, root], {
     encoding: "utf8", timeout: 180_000,
   });
   if (result.error || result.status !== 0) {
