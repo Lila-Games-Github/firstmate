@@ -181,6 +181,17 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do
 done
 python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worker" > "$tmp/late-serve.out" &
 serve_pid=$!
+# A poll collection must return while the farm client holds the task lock.
+printf 'working: farm submit pending\n' > "$late_box/status.log"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  timeout 3 python3 "$late_code/fm-lane-workspace-bridge.py" collect-only "$late_home" late "$worker" > "$tmp/collect-busy.out" \
+    || fail 'poll collection blocked behind a farm submit'
+  grep -q '"busy": true' "$tmp/collect-busy.out" && break
+  sleep 0.1
+done
+grep -q '"busy": true' "$tmp/collect-busy.out" || fail 'poll collection did not report the held lock'
+[ -f "$late_box/requests/$(find "$late_box/requests" -maxdepth 1 -name '*.json' -printf '%f\n' | head -1)" ] \
+  || fail 'busy poll lost the pending farm request'
 # A serving lane keeps its own task lock while the farm submission waits.
 # The real watcher must still answer another lane and refresh its beacon.
 mkdir -p "$late_home/config"
@@ -271,6 +282,9 @@ from pathlib import Path
 if sys.argv[1:] == ["status", "--json"]:
     print('{"requests": []}')
 elif sys.argv[1] == "submit":
+    if os.environ.get("FAKE_FARM_REFUSE"):
+        print("refused: phone gate needs a passed full suite on the exact commit", file=sys.stderr)
+        sys.exit(1)
     time.sleep(float(os.environ.get("FAKE_FARM_DELAY", "0")))
     with Path(os.environ["FAKE_FARM_LOG"]).open("a") as output:
         output.write(json.dumps(sys.argv[2:]) + "\n")
@@ -366,6 +380,11 @@ def request(args, wait, delay=None, answer=True):
 code, output, error, refused_file = request(["submit", "fixture-suite", "--suite"], 3)
 assert code == 1 and output == "lane request failed: test-service request needs one workspace receipt\n", (code, output, error)
 assert not refused_file.exists(), refused_file
+os.environ["FAKE_FARM_REFUSE"] = "1"
+code, output, error, farm_refused_file = request(["submit", "fixture-suite", "--device-gate", "phone"], 4)
+assert code == 1 and output.startswith("refused:") and "phone gate needs a passed full suite on the exact commit" in output and "unknown" not in output, (code, output, error)
+assert not farm_refused_file.exists(), farm_refused_file
+os.environ.pop("FAKE_FARM_REFUSE")
 code, output, error, accepted_file = request(["submit", "fixture-suite", "--harness", "trace.sh"], 4, delay=1)
 assert code == 0 and output == "offline-request\n", (code, output, error)
 assert not accepted_file.exists(), accepted_file
@@ -379,7 +398,7 @@ looked_up = subprocess.run([sys.executable, str(endpoint), "lookup", timed_out_f
                            cwd=worker, check=True, capture_output=True, text=True)
 assert looked_up.stdout == "offline-request\n" and not timed_out_file.exists(), looked_up
 assert len(log.read_text().splitlines()) == before + 1, "timeout recovery duplicated farm submit"
-print("request command: source=3, observed=3; prompt refusal surfaced, delayed farm ID returned, timeout failed and lookup recovered once")
+print("request command: source=4, observed=4; prompt and farm refusals surfaced, delayed farm ID returned, timeout failed and lookup recovered once")
 PY
 unset FAKE_FARM_LOG
 

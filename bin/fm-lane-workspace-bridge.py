@@ -3,6 +3,7 @@
 
 Usage: fm-lane-workspace-bridge.py prepare HOME TASK WORKTREE
        fm-lane-workspace-bridge.py collect HOME TASK WORKTREE
+       fm-lane-workspace-bridge.py collect-only HOME TASK WORKTREE
        fm-lane-workspace-bridge.py serve HOME TASK WORKTREE
        fm-lane-workspace-bridge.py request OP [ARG ...]
        fm-lane-workspace-bridge.py lookup REQUEST_ID
@@ -11,7 +12,8 @@ The copied request endpoint writes only below its own workspace directory.
 The controller endpoint owns all reads and writes in the Firstmate home.
 
 collect forwards status, handoffs, receipts, and captures, then answers
-pending requests; the lane's watcher poll runs it on the slow check sweep.
+pending requests. collect-only forwards output without answering requests;
+the lane's watcher poll uses it on the slow check sweep.
 serve answers pending requests only. bin/fm-watch.sh starts it detached on
 every watcher cycle for each lane with an unanswered request, so an answer
 never waits for the check sweep. serve takes the same per-task lock without
@@ -287,7 +289,8 @@ def submit_acknowledgement(argv, root, env, deadline, output_path):
                     return line, None
             if process.poll() is not None:
                 error = error_path.read_text(errors="replace")[:100_000]
-                return None, f"farm client exited {process.returncode}: {error.strip()}"
+                detail = "\n".join(part for part in (output.strip(), error.strip()) if part)
+                return None, f"farm client exited {process.returncode}: {detail}"
             time.sleep(min(0.1, max(0, deadline - time.monotonic())))
         return None, "acknowledgement deadline expired"
     finally:
@@ -392,11 +395,12 @@ def command(home, task, root, op, args, bridge_id=None):
             return {"code": 0, "output": farm_id + "\n"}
         # These messages are emitted by fm-test-service.py before it execs the
         # farm client. No remote submission could have started.
-        if error and any(marker in error for marker in ("error: cannot bind submitting worker:",
-                                                       "error: testfarm is not installed;")):
+        if error and any(marker in error.lower() for marker in ("error: cannot bind submitting worker:",
+                                                               "error: testfarm is not installed;",
+                                                               "refused:", "rejected:", "phone gate needs")):
             record.update(state="refused", reason=error)
             save_submission(record_path, record)
-            return {"code": 1, "output": f"refused: test-service submit not started: {error}\n"}
+            return {"code": 1, "output": f"refused: test-service submit: {error}\n"}
         if error:
             record["client_error"] = error
             save_submission(record_path, record)
@@ -437,11 +441,14 @@ def task_lock(home, task):
     return home, home / "state" / f".{task}.lane-output.lock"
 
 
-def collect(home, task, root):
+def collect(home, task, root, answer=True):
     home, lock = task_lock(home, task)
     with lock.open("a+b") as stream:
-        fcntl.flock(stream, fcntl.LOCK_EX)
-        return _collect(home, task, root)
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX if answer else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {"busy": True}
+        return _collect(home, task, root, answer)
 
 
 def serve(home, task, root):
@@ -461,7 +468,7 @@ def serve(home, task, root):
         return {"answered": answer_requests(home, task, root, box)}
 
 
-def _collect(home, task, root):
+def _collect(home, task, root, answer):
     home = Path(home).resolve(strict=True)
     root, box = exchange(root, task)
     plain_dir(box.parent)
@@ -518,7 +525,8 @@ def _collect(home, task, root):
                 stream.write(chunk)
             cursor["offset"] = end
     atomic(cursor_file, (json.dumps(cursor, sort_keys=True) + "\n").encode())
-    answer_requests(home, task, root, box)
+    if answer:
+        answer_requests(home, task, root, box)
     return {"status_bytes": cursor["offset"], "files": len(cursor["files"]), "requests": len(list((box / "requests").glob("*.json")))}
 
 
@@ -559,10 +567,10 @@ def main():
         if len(sys.argv) < 3:
             fail("request requires an operation")
         return request(Path(__file__).resolve().parent, sys.argv[2], sys.argv[3:])
-    if len(sys.argv) != 5 or verb not in {"prepare", "collect", "serve"}:
+    if len(sys.argv) != 5 or verb not in {"prepare", "collect", "collect-only", "serve"}:
         fail(__doc__)
     home, task, root = sys.argv[2:]
-    result = {"prepare": prepare, "collect": collect, "serve": serve}[verb](home, task, root)
+    result = {"prepare": prepare, "collect": collect, "collect-only": lambda h, t, r: collect(h, t, r, False), "serve": serve}[verb](home, task, root)
     print(str(result) if isinstance(result, Path) else json.dumps(result))
     return 0
 
