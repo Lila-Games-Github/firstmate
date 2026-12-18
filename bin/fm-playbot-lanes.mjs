@@ -8478,7 +8478,10 @@ async function main() {
   if (command === "churn-split") {
     // Reads `git status --porcelain -z` on stdin and prints one `churn` or `block` line per dirty path.
     // Tracked changes use the tracked-churn allowlist; untracked files count only inside Playbot's addon directory.
-    const fields = fs.readFileSync(0, "utf8").split("\0");
+    let input = "";
+    process.stdin.setEncoding("utf8");
+    for await (const chunk of process.stdin) input += chunk;
+    const fields = input.split("\0");
     const classify = (code, file) => (code === "??" ? file.startsWith(PLAYBOT_ADDON_PREFIX) : isTrackedPlaybotChurn(file)) ? "churn" : "block";
     for (let i = 0; i < fields.length; i += 1) {
       const entry = fields[i];
