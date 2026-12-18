@@ -183,15 +183,15 @@ python3 "$late_code/fm-lane-workspace-bridge.py" serve "$late_home" late "$worke
 serve_pid=$!
 # A poll collection must return while the farm client holds the task lock.
 printf 'working: farm submit pending\n' > "$late_box/status.log"
-for _ in 1 2 3 4 5 6 7 8 9 10; do
-  timeout 3 python3 "$late_code/fm-lane-workspace-bridge.py" collect-only "$late_home" late "$worker" > "$tmp/collect-busy.out" \
-    || fail 'poll collection blocked behind a farm submit'
-  grep -q '"busy": true' "$tmp/collect-busy.out" && break
+for _ in $(seq 1 150); do
+  grep -q 'farm-late-1' "$late_status" && break
   sleep 0.1
 done
+[ "$(grep -c 'farm-late-1' "$late_status")" -eq 1 ] || fail 'farm submit did not reach the delayed client'
+timeout 3 python3 "$late_code/fm-lane-workspace-bridge.py" collect-only "$late_home" late "$worker" > "$tmp/collect-busy.out" \
+  || fail 'poll collection blocked behind a farm submit'
 grep -q '"busy": true' "$tmp/collect-busy.out" || fail 'poll collection did not report the held lock'
-[ -f "$late_box/requests/$(find "$late_box/requests" -maxdepth 1 -name '*.json' -printf '%f\n' | head -1)" ] \
-  || fail 'busy poll lost the pending farm request'
+[ "$(find "$late_box/requests" -maxdepth 1 -name '*.json' | wc -l)" -ge 1 ] || fail 'busy poll lost the pending farm request'
 # A serving lane keeps its own task lock while the farm submission waits.
 # The real watcher must still answer another lane and refresh its beacon.
 mkdir -p "$late_home/config"
