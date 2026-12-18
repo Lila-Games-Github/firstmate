@@ -98,6 +98,15 @@ git -C "$LANDING_PROJECT" config user.name fmtest
 printf 'base\n' > "$LANDING_PROJECT/code.txt"
 git -C "$LANDING_PROJECT" add code.txt
 git -C "$LANDING_PROJECT" commit -qm base
+# Git can delay the first pipe write under runner load. The classifier must
+# wait for the complete status stream and still block an unrelated dirty path.
+printf 'dirty\n' > "$LANDING_PROJECT/unrelated.txt"
+(sleep 0.2; git -C "$LANDING_PROJECT" status --porcelain -z) \
+  | node "$ROOT/bin/fm-playbot-lanes.mjs" churn-split > "$TMP_ROOT/delayed-status.out" \
+  || fail 'delayed Git status stream could not be read'
+assert_grep $'block\tunrelated.txt' "$TMP_ROOT/delayed-status.out" 'delayed dirty path was not blocked'
+rm "$LANDING_PROJECT/unrelated.txt"
+pass 'a delayed Git status pipe is read and its dirty path remains blocked'
 git -C "$LANDING_PROJECT" branch fm/land
 git -C "$LANDING_PROJECT" branch fm/other-work
 git -C "$LANDING_PROJECT" worktree add -q "$TMP_ROOT/land-wt" fm/land

@@ -219,7 +219,7 @@ run_consumer merge "PR 19 local-merge branch resolution" "$MERGE_TIMEOUT" "$merg
 run_consumer pr-decide "guarded PR decision and single-use merge receipt" "$MERGE_TIMEOUT" 12 \
   env BASH_ENV= FM_DECIDE_TEST_BASH="$STOCK_BASH" \
   "$STOCK_BASH" "$ROOT/tests/fm-pr-decide.test.sh"
-run_consumer landing-conflicts "post-landing trial merge notification" "$MERGE_TIMEOUT" 4 \
+run_consumer landing-conflicts "post-landing trial merge notification" "$MERGE_TIMEOUT" 5 \
   "$STOCK_BASH" "$ROOT/tests/fm-landing-conflicts.test.sh"
 run_consumer doorbell "worker gate and job doorbells" "$DOORBELL_TIMEOUT" 5 \
   env FM_STOCK_BASH_BIN="$STOCK_BASH" "$STOCK_BASH" "$ROOT/tests/fm-worker-doorbell.test.sh"
