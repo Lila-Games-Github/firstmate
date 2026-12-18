@@ -68,7 +68,7 @@ case "${0##*/}" in
   fm-teardown.test.sh) key=teardown-farm; count=5 ;;
   fm-merge-local.test.sh) key=merge; count=23 ;;
   fm-pr-decide.test.sh) key=pr-decide; count=12 ;;
-  fm-landing-conflicts.test.sh) key=landing-conflicts; count=4 ;;
+  fm-landing-conflicts.test.sh) key=landing-conflicts; count=5 ;;
   fm-worker-doorbell.test.sh) key=doorbell; count=5 ;;
   fm-lane-send.test.sh) key=lane-send; count=6 ;;
   fm-pr-owner.test.sh) key=pr-owner; count=4 ;;
